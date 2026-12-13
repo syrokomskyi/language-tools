@@ -1,0 +1,65 @@
+name: forge-verifier
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install product dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Provision Forge verifier closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          closure="$RUNNER_TEMP/forge-verifier-closure"
+          mkdir -p "$closure"
+          printf '%s\n' \
+            '{' \
+            '  "name": "forge-verifier-closure",' \
+            '  "private": true,' \
+            '  "type": "module",' \
+            '  "dependencies": {' \
+            '    "@warpgogol/forge": "11.4.2",' \
+            '    "@warpgogol/forge-typescript": "1.0.10"' \
+            '  }' \
+            '}' > "$closure/package.json"
+          npm install --prefix "$closure" --ignore-scripts --no-audit --no-fund
+
+      - name: Run TypeScript verifier gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          closure="$RUNNER_TEMP/forge-verifier-closure"
+          "$closure/node_modules/.bin/forge" ci.validate \
+            --closure "$closure" \
+            --command ts.tsconfig.validate \
+            --command ts.strict.mode.validate \
+            --command ts.package.exports.validate \
+            --command ts.phantom.deps.validate \
+            --command ts.import.boundaries.validate \
+            --command ts.barrel.validate \
+            --json
