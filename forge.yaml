@@ -61,6 +61,8 @@ policy:
     - .github/workflows/**
     - .github/CODEOWNERS
     - .forge/pinned.yaml
+plugins:
+  - "@warpgogol/forge-typescript"
 profile: typescript
 correctness:
   mode: warn
