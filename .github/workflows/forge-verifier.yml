@@ -19,17 +19,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Enable Corepack
-        run: corepack enable
-
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: "24"
-          cache: "pnpm"
-
-      - name: Install product dependencies
-        run: pnpm install --frozen-lockfile
 
       - name: Provision Forge verifier closure
         shell: bash
