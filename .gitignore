@@ -4,6 +4,7 @@ dist
 .cache
 operator-profile.md
 .agents/skills/
+docs/.index/
 
 # forge-agent-memory
 .agents/memory/daily/
