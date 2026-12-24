@@ -10,6 +10,7 @@ const provisioningDir = join(root, "artifacts", "provisioning");
 const secretEnvPath = join(provisioningDir, "dev-service-token.env");
 const statePath = join(provisioningDir, "dev-access-state.json");
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+const ROTATION_GRACE_MS = 60 * 60 * 1000;
 
 const config = {
   hostname: process.env.LANGUAGE_TOOLS_DEV_HOSTNAME ?? "dev.language.warpgogol.com",
@@ -72,10 +73,8 @@ async function main() {
   }
 
   const organization = cfJson(["zero-trust", "organization", "get"]);
-  const teamDomain = organization.auth_domain;
-  if (!teamDomain?.endsWith(".cloudflareaccess.com")) {
-    throw new Error("Zero Trust organization auth_domain is missing or unexpected.");
-  }
+  const authDomain = organization.auth_domain;
+  const teamDomain = accessTeamDomain(authDomain);
 
   const tokenOutcome = await ensureServiceToken({ rotateSecret, reconcile });
   const policyOutcome = ensurePolicy(tokenOutcome.token, { reconcile });
@@ -87,6 +86,7 @@ async function main() {
     generatedAt: new Date().toISOString(),
     hostname: config.hostname,
     workerName: config.workerName,
+    authDomain,
     teamDomain,
     serviceToken: publicTokenFacts(tokenOutcome.token),
     serviceTokenSecret: tokenOutcome.secretArtifact ?? {
@@ -109,10 +109,12 @@ async function main() {
         clientId: tokenOutcome.clientId,
         clientSecret: tokenOutcome.clientSecret,
       });
+  const rotationCompletion = completeRotationOverlap(tokenOutcome, verification);
 
   printResult({
     status:
-      verification.status === "pass" || verification.status === "partial"
+      (verification.status === "pass" || verification.status === "partial") &&
+      rotationCompletion.status !== "error"
         ? "applied"
         : "applied-with-verification-gap",
     mode: "apply",
@@ -125,6 +127,7 @@ async function main() {
     },
     deployment: deployOutcome,
     verification,
+    rotationCompletion,
     warnings: tokenOutcome.warnings,
   });
 }
@@ -218,13 +221,35 @@ function validateCf(args) {
   };
 }
 
+function accessTeamDomain(authDomain) {
+  const host = String(authDomain ?? "")
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+  if (!/^[a-z0-9][a-z0-9.-]*\.cloudflareaccess\.com$/.test(host)) {
+    throw new Error("Zero Trust organization auth_domain is missing or unexpected.");
+  }
+  return `https://${host}`;
+}
+
+function cfListAll(args) {
+  const perPage = 100;
+  const results = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const items = asArray(cfJson([...args, "--page", String(page), "--per-page", String(perPage)]));
+    results.push(...items);
+    if (items.length < perPage) {
+      return results;
+    }
+  }
+  throw new Error("Cloudflare resource listing exceeded the provisioning pagination guard.");
+}
+
 async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canReconcile }) {
-  const tokens = asArray(
-    cfJson(["zero-trust", "access", "service-tokens", "list", "--per-page", "100"]),
-  );
+  const tokens = cfListAll(["zero-trust", "access", "service-tokens", "list"]);
   let token = tokens.find((entry) => entry.name === config.tokenName);
   let change = "unchanged";
   let createdSecret;
+  let rotationOverlapExpiresAt;
   const warnings = [];
 
   if (!token) {
@@ -243,6 +268,7 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
     createdSecret = token.client_secret;
     change = "created";
   } else if (shouldRotate) {
+    rotationOverlapExpiresAt = new Date(Date.now() + ROTATION_GRACE_MS).toISOString();
     token = cfJson([
       "zero-trust",
       "access",
@@ -250,7 +276,9 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
       "rotate",
       token.id,
       "--body",
-      JSON.stringify({}),
+      JSON.stringify({
+        previous_client_secret_expires_at: rotationOverlapExpiresAt,
+      }),
     ]);
     createdSecret = token.client_secret;
     change = "rotated";
@@ -276,7 +304,6 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
         "--body",
         JSON.stringify({
           name: config.tokenName,
-          duration: token.duration ?? config.tokenDuration,
           enabled: token.enabled,
           tags: config.tokenTags,
         }),
@@ -304,14 +331,54 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
     clientSecret,
     secretAvailable: Boolean(clientSecret),
     secretArtifact,
+    rotationOverlapExpiresAt,
     warnings,
   };
 }
 
+function completeRotationOverlap(tokenOutcome, verification) {
+  if (!tokenOutcome.rotationOverlapExpiresAt) {
+    return { status: "not-required" };
+  }
+  if (verification.status !== "pass") {
+    return {
+      status: "overlap-retained",
+      previousSecretExpiresAt: tokenOutcome.rotationOverlapExpiresAt,
+      reason:
+        "Authenticated verification did not pass, so the previous secret remains valid for the bounded rotation grace period.",
+    };
+  }
+
+  try {
+    const revokeAt = new Date(Date.now() - 1_000).toISOString();
+    cfJson([
+      "zero-trust",
+      "access",
+      "service-tokens",
+      "update",
+      tokenOutcome.token.id,
+      "--body",
+      JSON.stringify({
+        name: config.tokenName,
+        tags: config.tokenTags,
+        previous_client_secret_expires_at: revokeAt,
+      }),
+    ]);
+    return {
+      status: "previous-secret-revoked",
+      revokedAt: revokeAt,
+    };
+  } catch (error) {
+    return {
+      status: "error",
+      previousSecretExpiresAt: tokenOutcome.rotationOverlapExpiresAt,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 function ensurePolicy(token, { reconcile: canReconcile }) {
-  const policies = asArray(
-    cfJson(["zero-trust", "access", "policies", "list", "--per-page", "100"]),
-  );
+  const policies = cfListAll(["zero-trust", "access", "policies", "list"]);
   const desired = {
     name: config.policyName,
     decision: "non_identity",
@@ -351,19 +418,15 @@ function ensurePolicy(token, { reconcile: canReconcile }) {
 }
 
 function ensureApplication(policy, { reconcile: canReconcile }) {
-  const apps = asArray(
-    cfJson([
-      "zero-trust",
-      "access",
-      "applications",
-      "list",
-      "--name",
-      config.appName,
-      "--exact",
-      "--per-page",
-      "100",
-    ]),
-  );
+  const apps = cfListAll([
+    "zero-trust",
+    "access",
+    "applications",
+    "list",
+    "--name",
+    config.appName,
+    "--exact",
+  ]);
   const desired = applicationBody(policy.id);
   let application = apps.find((entry) => entry.name === config.appName);
   let change = "unchanged";
@@ -421,7 +484,9 @@ function policyMatches(actual, desired) {
   return (
     actual.name === desired.name &&
     actual.decision === desired.decision &&
-    canonicalJson(normalizeRuleList(actual.include)) === canonicalJson(desired.include)
+    canonicalJson(normalizeRuleList(actual.include)) === canonicalJson(desired.include) &&
+    canonicalJson(normalizeRuleList(actual.require)) === canonicalJson([]) &&
+    canonicalJson(normalizeRuleList(actual.exclude)) === canonicalJson([])
   );
 }
 
