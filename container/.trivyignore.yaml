@@ -1,0 +1,6 @@
+vulnerabilities:
+  - id: CVE-2026-40984
+    purls:
+      - "pkg:maven/io.micrometer/micrometer-core@1.7.12"
+    expired_at: 2027-03-24
+    statement: "False positive for this exact version: the advisory affects micrometer-core 1.9.0 and newer; LanguageTool 6.8 pins 1.7.12. Reassess before the expiry date or whenever the dependency version changes."

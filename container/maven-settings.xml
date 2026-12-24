@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LanguageTool 6.8 declares repo.languagetool.org as an additional snapshot
+  repository. That host currently does not accept connections reliably, which
+  makes dependency resolution stall before Maven Central fallback. Release
+  builds must fail fast or resolve normal dependencies from Maven Central, so
+  the snapshot repository is mirrored to Maven Central for this reproducible
+  product build.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>central-instead-of-languagetool-snapshots</id>
+      <mirrorOf>repo.languagetool.org</mirrorOf>
+      <url>https://repo.maven.apache.org/maven2</url>
+    </mirror>
+  </mirrors>
+</settings>
