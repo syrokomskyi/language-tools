@@ -1,7 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": []
+    "types": [],
+    "paths": {
+      "@warpgogol/language-tools": ["../language-tools/src/index.ts"]
+    }
   },
   "include": ["src", "test", "cloudflare.config.ts", "vite.config.ts", ".cloudflare/types"]
 }

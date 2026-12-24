@@ -1,7 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node"],
+    "paths": {
+      "@warpgogol/language-tools": ["../language-tools/src/index.ts"]
+    }
   },
   "include": ["src"]
 }
