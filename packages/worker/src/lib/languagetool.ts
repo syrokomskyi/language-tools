@@ -1,0 +1,207 @@
+import {
+  CAPABILITY_REVISION,
+  LANGUAGETOOL_SERVER_VERSION,
+  SYNC_CHECK_LIMITS,
+  type Finding,
+} from "@warpgogol/language-tools";
+import { z } from "zod";
+import { serviceError } from "./service-error.js";
+
+const languageToolReplacementSchema = z.object({
+  value: z.string(),
+});
+
+const languageToolMatchSchema = z.object({
+  message: z.string(),
+  shortMessage: z.string().optional(),
+  offset: z.number().int().nonnegative(),
+  length: z.number().int().nonnegative(),
+  replacements: z.array(languageToolReplacementSchema).default([]),
+  rule: z.object({
+    id: z.string(),
+    category: z
+      .object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+      })
+      .optional(),
+  }),
+  issueType: z.string().optional(),
+});
+
+const languageToolCheckResponseSchema = z.object({
+  software: z.object({
+    version: z.string(),
+  }),
+  matches: z.array(languageToolMatchSchema).default([]),
+});
+
+export type LanguageToolBackendCode = "uk-UA" | "de-DE" | "ru-RU";
+
+export function backendLanguageCode(lang: string): LanguageToolBackendCode | undefined {
+  switch (lang) {
+    case "uk":
+      return "uk-UA";
+    case "de":
+      return "de-DE";
+    case "ru":
+      return "ru-RU";
+    default:
+      return undefined;
+  }
+}
+
+export function languageToolRequestBody(
+  text: string,
+  backendCode: LanguageToolBackendCode,
+): string {
+  const params = new URLSearchParams();
+  params.set("text", text);
+  params.set("language", backendCode);
+  return params.toString();
+}
+
+export async function normalizeLanguageToolResponse(options: {
+  payload: unknown;
+  text: string;
+  tenantScope: string;
+  documentId: string;
+  segmentId: string;
+}): Promise<Finding[]> {
+  const parsed = languageToolCheckResponseSchema.safeParse(options.payload);
+  if (!parsed.success) {
+    throw serviceError(
+      503,
+      "backend_unavailable",
+      "Language backend returned an invalid response contract.",
+      true,
+      { backend: "languagetool" },
+    );
+  }
+
+  if (parsed.data.software.version !== LANGUAGETOOL_SERVER_VERSION) {
+    throw serviceError(
+      503,
+      "backend_unavailable",
+      "Language backend version does not match the pinned product capability revision.",
+      true,
+      {
+        backend: "languagetool",
+        expectedVersion: LANGUAGETOOL_SERVER_VERSION,
+      },
+    );
+  }
+
+  const findings: Finding[] = [];
+  for (const match of parsed.data.matches) {
+    const end = match.offset + match.length;
+    if (end > options.text.length) {
+      throw serviceError(
+        503,
+        "backend_unavailable",
+        "Language backend returned offsets outside the analyzed segment.",
+        true,
+        { backend: "languagetool" },
+      );
+    }
+
+    const matchedText = options.text.slice(match.offset, end);
+    const matchedTextHash = await sha256Hex(matchedText);
+    const fingerprint = await findingFingerprint({
+      tenantScope: options.tenantScope,
+      documentId: options.documentId,
+      segmentId: options.segmentId,
+      offsetStart: match.offset,
+      offsetEnd: end,
+      ruleId: match.rule.id,
+      matchedTextHash,
+    });
+    const category = normalizeCategory(match.rule.category?.id, match.issueType);
+
+    findings.push({
+      fingerprint,
+      rule: {
+        id: match.rule.id,
+        category,
+      },
+      message: match.shortMessage || match.message,
+      issueType: category,
+      offset: match.offset,
+      length: match.length,
+      matchedText,
+      replacements: match.replacements
+        .map((replacement) => replacement.value)
+        .slice(0, SYNC_CHECK_LIMITS.maxReplacements),
+      provenance: {
+        backend: "languagetool",
+        serverVersion: LANGUAGETOOL_SERVER_VERSION,
+      },
+    });
+  }
+
+  return findings;
+}
+
+export function shapeFindingForDetailLevel(
+  finding: Finding,
+  detailLevel: "minimal" | "standard" | "diagnostic",
+): Finding {
+  if (detailLevel === "minimal") {
+    return {
+      fingerprint: finding.fingerprint,
+      rule: {
+        id: finding.rule.id,
+      },
+      message: finding.message,
+      offset: finding.offset,
+      length: finding.length,
+      matchedText: finding.matchedText,
+      replacements: finding.replacements,
+    };
+  }
+  return finding;
+}
+
+function normalizeCategory(categoryId: string | undefined, issueType: string | undefined): string {
+  const source = `${categoryId ?? ""} ${issueType ?? ""}`.toLowerCase();
+  if (source.includes("typo") || source.includes("misspell")) {
+    return "spelling";
+  }
+  if (source.includes("grammar")) {
+    return "grammar";
+  }
+  if (source.includes("punct")) {
+    return "punctuation";
+  }
+  if (source.includes("style")) {
+    return "style";
+  }
+  return "other";
+}
+
+async function findingFingerprint(parts: {
+  tenantScope: string;
+  documentId: string;
+  segmentId: string;
+  offsetStart: number;
+  offsetEnd: number;
+  ruleId: string;
+  matchedTextHash: string;
+}): Promise<string> {
+  const canonical = [
+    "language-tools/finding@1",
+    parts.tenantScope,
+    parts.documentId,
+    parts.segmentId,
+    String(parts.offsetStart),
+    String(parts.offsetEnd),
+    parts.ruleId,
+    parts.matchedTextHash,
+  ].join("\u001f");
+  return `ltf_${(await sha256Hex(canonical)).slice(0, 32)}`;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
