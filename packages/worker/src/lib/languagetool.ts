@@ -105,8 +105,12 @@ export async function normalizeLanguageToolResponse(options: {
       );
     }
 
-    const matchedText = options.text.slice(match.offset, end);
-    const matchedTextHash = await sha256Hex(matchedText);
+    const exactMatchedText = options.text.slice(match.offset, end);
+    const matchedText = [...exactMatchedText]
+      .slice(0, SYNC_CHECK_LIMITS.maxMatchedTextChars)
+      .join("");
+    const matchedTextTruncated = matchedText !== exactMatchedText;
+    const matchedTextHash = await sha256Hex(exactMatchedText);
     const fingerprint = await findingFingerprint({
       tenantScope: options.tenantScope,
       documentId: options.documentId,
@@ -129,6 +133,7 @@ export async function normalizeLanguageToolResponse(options: {
       offset: match.offset,
       length: match.length,
       matchedText,
+      ...(matchedTextTruncated ? { matchedTextTruncated: true } : {}),
       replacements: match.replacements
         .map((replacement) => replacement.value)
         .slice(0, SYNC_CHECK_LIMITS.maxReplacements),
@@ -156,6 +161,9 @@ export function shapeFindingForDetailLevel(
       offset: finding.offset,
       length: finding.length,
       matchedText: finding.matchedText,
+      ...(finding.matchedTextTruncated
+        ? { matchedTextTruncated: finding.matchedTextTruncated }
+        : {}),
       replacements: finding.replacements,
     };
   }
@@ -167,7 +175,7 @@ function normalizeCategory(categoryId: string | undefined, issueType: string | u
   if (source.includes("typo") || source.includes("misspell")) {
     return "spelling";
   }
-  if (source.includes("grammar")) {
+  if (source.includes("grammar") || source.includes("casing") || source.includes("syntax")) {
     return "grammar";
   }
   if (source.includes("punct")) {

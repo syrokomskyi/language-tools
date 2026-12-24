@@ -12,6 +12,7 @@ export const SYNC_CHECK_LIMITS = Object.freeze({
   maxSegmentChars: 4_000,
   maxTotalChars: 32_000,
   maxReplacements: 5,
+  maxMatchedTextChars: 256,
 });
 
 export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;

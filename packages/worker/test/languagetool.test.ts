@@ -68,6 +68,55 @@ describe("normalizeLanguageToolResponse", () => {
     expect(JSON.stringify(findings[0])).not.toContain("context");
   });
 
+  it("bounds matched text without weakening the full-match fingerprint input", async () => {
+    const text = `prefix ${"a".repeat(400)} suffix`;
+    const findings = await normalizeLanguageToolResponse({
+      text,
+      tenantScope: "consumer\u001fwarpgogol",
+      documentId: "doc",
+      segmentId: "segment",
+      payload: {
+        software: { version: "6.8" },
+        matches: [
+          {
+            message: "Long match",
+            offset: 7,
+            length: 400,
+            replacements: [],
+            rule: { id: "LONG_RULE" },
+          },
+        ],
+      },
+    });
+
+    const changedText = `prefix ${"a".repeat(399)}b suffix`;
+    const changedFindings = await normalizeLanguageToolResponse({
+      text: changedText,
+      tenantScope: "consumer\u001fwarpgogol",
+      documentId: "doc",
+      segmentId: "segment",
+      payload: {
+        software: { version: "6.8" },
+        matches: [
+          {
+            message: "Long match",
+            offset: 7,
+            length: 400,
+            replacements: [],
+            rule: { id: "LONG_RULE" },
+          },
+        ],
+      },
+    });
+
+    expect(findings[0].length).toBe(400);
+    expect(findings[0].matchedText).toHaveLength(256);
+    expect(findings[0].matchedTextTruncated).toBe(true);
+    expect(JSON.stringify(findings[0])).not.toContain("a".repeat(400));
+    expect(changedFindings[0].matchedText).toBe(findings[0].matchedText);
+    expect(changedFindings[0].fingerprint).not.toBe(findings[0].fingerprint);
+  });
+
   it("produces deterministic tenant-scoped fingerprints", async () => {
     const payload = {
       software: { version: "6.8" },

@@ -80,6 +80,7 @@ export const findingSchema = z.object({
   offset: z.number().int().nonnegative(),
   length: z.number().int().nonnegative(),
   matchedText: z.string(),
+  matchedTextTruncated: z.boolean().optional(),
   replacements: z.array(z.string()),
   provenance: z
     .object({
