@@ -24,8 +24,10 @@ Implemented in the platform-kernel slice:
 - closed detail levels `minimal`, `standard`, and `diagnostic`;
 - zero-retention sync processing and exact matched substrings bounded to 256 Unicode code points in findings;
 - Cloudflare Access service-token authentication with manual `Cf-Access-Jwt-Assertion` validation when configured;
-- measured-scale-to-zero-oriented container coordination with bounded concurrency, typed Durable Object RPC, readiness/provenance probes, and exit monitoring;
-- deterministic build inputs for the LanguageTool upstream commit and container base-image digests.
+- measured scale-to-zero container coordination with bounded concurrency, typed Durable Object RPC, and readiness/provenance probes;
+- deterministic build inputs for the LanguageTool upstream commit and container base-image digests;
+- applied isolated-dev Access service token/policy/application, Worker/Container deployment, and custom-hostname evidence for `dev.language.warpgogol.com`;
+- initial isolated-dev memory/CPU/allocation/cost-input telemetry, Workers Observability smoke evidence, scale-to-zero evidence, and rollback smoke evidence.
 
 Not implemented yet:
 
@@ -34,7 +36,10 @@ Not implemented yet:
 - editorial policy execution and baseline diffing;
 - D1/R2 evidence persistence;
 - production Access application/service-token provisioning;
-- applied dev Access application/service-token/DNS deployment evidence;
+- production Worker/Container/DNS deployment;
+- production numeric capacity/rate/cost thresholds and a production rollback runbook;
+- Worker CPU-time and Durable Object duration cost modeling;
+- a full operational observability privacy/access/retention audit;
 - public golden corpus and private conformance evidence;
 - final numeric limit selection from measured corpus/platform behavior.
 
@@ -89,7 +94,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. See `docs/evidence/platform-kernel-2026-12-24.md` for current evidence and gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence and `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev remote evidence and remaining gaps.
 
 Container evidence build:
 
@@ -107,7 +112,7 @@ pnpm measure -- --base-url http://localhost:5173 --iterations 20 --concurrency 1
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
 
-For a controlled cold-start sample, allow the container to scale down first, then run the harness without warm-up traffic. Memory and billing-side container metrics are not exposed to the application and must be complemented with Cloudflare observability evidence before cost limits are finalized.
+For a controlled cold-start sample, allow the container to scale down first, then run the harness without warm-up traffic. Application-visible measurements must be complemented with Cloudflare GraphQL container metrics/usage and Workers Observability evidence before cost limits are finalized; initial isolated-dev examples are recorded in `docs/evidence/remote-dev-2026-12-24.md`.
 
 ## License
 
