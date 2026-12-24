@@ -182,7 +182,7 @@ function coldStartEvidence(samples: MeasurementSample[], options: CliOptions, co
     outcome: sample?.outcome,
     errorCode: sample?.errorCode,
     interpretation:
-      "Local end-to-end first check after health reported standby. This includes Durable Object/container startup plus JVM/backend first-use work, but it is not production Cloudflare cold-start evidence.",
+      "First client-visible end-to-end check after health reported standby against the configured target. This can include Durable Object/container startup plus JVM/backend first-use work. Whether the target is local or remote, it is a small development measurement and not production percentile or cost evidence.",
   };
 }
 
