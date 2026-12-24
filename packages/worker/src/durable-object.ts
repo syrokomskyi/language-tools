@@ -40,7 +40,6 @@ export type LanguageToolProxyResult =
 
 export class LanguageToolBackend extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
-  private monitoring: Promise<void> | undefined;
   private activeRequests = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -48,7 +47,6 @@ export class LanguageToolBackend extends DurableObject<Env> {
     const container = ctx.container;
     if (container?.running) {
       void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
-      this.observeExit();
     }
   }
 
@@ -154,7 +152,6 @@ export class LanguageToolBackend extends DurableObject<Env> {
       });
     }
 
-    this.observeExit();
     await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     let lastError: unknown;
 
@@ -175,24 +172,6 @@ export class LanguageToolBackend extends DurableObject<Env> {
     }
 
     throw new Error("LanguageTool container did not become ready", { cause: lastError });
-  }
-
-  private observeExit(): void {
-    if (this.monitoring) {
-      return;
-    }
-    const container = this.ctx.container;
-    if (!container) {
-      return;
-    }
-    this.monitoring = container
-      .monitor()
-      .then(() => console.log("LanguageTool container exited successfully"))
-      .catch((error: unknown) => console.error("LanguageTool container failed", error))
-      .finally(() => {
-        this.monitoring = undefined;
-      });
-    this.ctx.waitUntil(this.monitoring);
   }
 
   private async readBackendInfo(): Promise<{
