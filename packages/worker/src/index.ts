@@ -1,9 +1,11 @@
 import { CAPABILITY_REVISION, SYNC_CHECK_LIMITS } from "@warpgogol/language-tools";
+import type { LanguageToolBackendProbe } from "./durable-object.js";
 import { authenticateServiceConsumer } from "./lib/access.js";
 import { readBoundedJsonText } from "./lib/bounded-body.js";
 import { capabilitiesDocument } from "./lib/capabilities.js";
 import { executeCheck, parseCheckRequest } from "./lib/check.js";
 import { landingResponse } from "./lib/landing.js";
+import { disposeRpcValue, withTimeout } from "./lib/rpc.js";
 import {
   errorResponse,
   internalErrorResponse,
@@ -93,17 +95,14 @@ async function healthDocument(env: Env, ctx: ExecutionContext) {
 
   try {
     const backend = ctx.exports.LanguageToolBackend.getByName("instance-0");
-    const response = await backend.fetch("http://language-tools-backend/__internal/status", {
-      signal: AbortSignal.timeout(2_000),
-    });
-    if (!response.ok) {
-      backendStatus = "degraded";
-    } else {
-      const status = (await response.json()) as {
-        running?: boolean;
-        starting?: boolean;
-      };
-      backendMode = status.starting ? "starting" : status.running ? "warm" : "standby";
+    const probe = await withTimeout<LanguageToolBackendProbe>(backend.probe(), 2_000);
+    try {
+      backendMode = probe.starting ? "starting" : probe.running ? "warm" : "standby";
+      if (probe.running && (!probe.reachable || !probe.provenanceMatches)) {
+        backendStatus = "degraded";
+      }
+    } finally {
+      disposeRpcValue(probe);
     }
   } catch {
     backendStatus = "degraded";

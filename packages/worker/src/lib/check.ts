@@ -16,11 +16,13 @@ import {
   normalizeLanguageToolResponse,
   shapeFindingForDetailLevel,
 } from "./languagetool.js";
+import type { LanguageToolProxyResult } from "../durable-object.js";
+import { disposeRpcValue, withTimeout } from "./rpc.js";
 import { serviceError } from "./service-error.js";
 
 const BACKEND_POOL_INSTANCE = "instance-0";
 const WORKER_ANALYSIS_CONCURRENCY = 2;
-const BACKEND_TIMEOUT_MS = 150_000;
+const BACKEND_RPC_TIMEOUT_MS = 150_000;
 
 export function parseCheckRequest(bodyText: string): CheckRequest {
   if (!bodyText) {
@@ -202,60 +204,67 @@ async function callLanguageTool(options: {
   ctx: ExecutionContext;
 }): Promise<unknown> {
   const backend = options.ctx.exports.LanguageToolBackend.getByName(BACKEND_POOL_INSTANCE);
-  let response: Response;
+  let proxied: LanguageToolProxyResult;
   try {
-    response = await backend.fetch("http://language-tools-backend/v2/check", {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
-        accept: "application/json",
-      },
-      body: languageToolRequestBody(options.segment.text, options.backendCode),
-      signal: AbortSignal.timeout(BACKEND_TIMEOUT_MS),
-    });
+    proxied = await withTimeout<LanguageToolProxyResult>(
+      backend.proxyLanguageToolCheck(
+        languageToolRequestBody(options.segment.text, options.backendCode),
+      ),
+      BACKEND_RPC_TIMEOUT_MS,
+    );
   } catch {
     throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
       backend: "languagetool",
     });
   }
 
-  if (response.status === 429) {
-    throw serviceError(
-      429,
-      "rate_limited",
-      "Language backend concurrency limit is currently saturated.",
-      true,
-      {
-        backend: "languagetool",
-      },
-    );
-  }
-
-  if (!response.ok) {
-    throw serviceError(
-      503,
-      "backend_unavailable",
-      "Language backend did not complete analysis.",
-      true,
-      {
-        backend: "languagetool",
-        backendStatus: response.status,
-      },
-    );
-  }
-
   try {
-    return await response.json();
-  } catch {
-    throw serviceError(
-      503,
-      "backend_unavailable",
-      "Language backend returned invalid JSON.",
-      true,
-      {
+    if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
+      throw serviceError(
+        429,
+        "rate_limited",
+        "Language backend concurrency limit is currently saturated.",
+        true,
+        {
+          backend: "languagetool",
+        },
+      );
+    }
+
+    if (!proxied.ok) {
+      throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
         backend: "languagetool",
-      },
-    );
+      });
+    }
+
+    if (proxied.status !== 200) {
+      throw serviceError(
+        503,
+        "backend_unavailable",
+        "Language backend did not complete analysis.",
+        true,
+        {
+          backend: "languagetool",
+          backendStatus: proxied.status,
+        },
+      );
+    }
+
+    try {
+      return JSON.parse(proxied.body);
+    } catch {
+      throw serviceError(
+        503,
+        "backend_unavailable",
+        "Language backend returned invalid JSON.",
+        true,
+        {
+          backend: "languagetool",
+        },
+      );
+    }
+  } finally {
+    disposeRpcValue(proxied);
   }
 }
 

@@ -56,19 +56,20 @@ describe("executeCheck", () => {
       exports: {
         LanguageToolBackend: {
           getByName: () => ({
-            fetch: async (_url: string, init?: RequestInit) => {
-              const params = new URLSearchParams(String(init?.body ?? ""));
+            proxyLanguageToolCheck: async (body: string) => {
+              const params = new URLSearchParams(body);
               upstreamCalls.push({
                 language: params.get("language") ?? "",
                 text: params.get("text") ?? "",
               });
-              return new Response(
-                JSON.stringify({
+              return {
+                ok: true,
+                status: 200,
+                body: JSON.stringify({
                   software: { version: "6.8" },
                   matches: [],
                 }),
-                { status: 200, headers: { "content-type": "application/json" } },
-              );
+              };
             },
           }),
         },

@@ -3,17 +3,44 @@ import {
   LANGUAGETOOL_SERVER_VERSION,
   LANGUAGETOOL_UPSTREAM_COMMIT,
 } from "@warpgogol/language-tools";
-import { jsonResponse } from "./lib/service-error.js";
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_CONCURRENT_BACKEND_REQUESTS = 4;
 const READINESS_ATTEMPTS = 120;
 const READINESS_DELAY_MS = 500;
 const READINESS_REQUEST_TIMEOUT_MS = 1_000;
+const BACKEND_REQUEST_TIMEOUT_MS = 150_000;
+const BACKEND_RESPONSE_MAX_BYTES = 1_048_576;
 const CONTAINER_PORT = 8010;
+
+export type LanguageToolBackendStatus = {
+  schema: "language-tools/backend-status@1";
+  running: boolean;
+  starting: boolean;
+  activeRequests: number;
+  maxConcurrentRequests: number;
+  inactivityTimeoutMs: number;
+};
+
+export type LanguageToolBackendProbe = LanguageToolBackendStatus & {
+  reachable: boolean;
+  provenanceMatches: boolean;
+};
+
+export type LanguageToolProxyResult =
+  | {
+      ok: true;
+      status: number;
+      body: string;
+    }
+  | {
+      ok: false;
+      code: "backend_concurrency_saturated" | "backend_unavailable";
+    };
 
 export class LanguageToolBackend extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
+  private monitoring: Promise<void> | undefined;
   private activeRequests = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -21,27 +48,57 @@ export class LanguageToolBackend extends DurableObject<Env> {
     const container = ctx.container;
     if (container?.running) {
       void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
+      this.observeExit();
     }
   }
 
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
+  status(): LanguageToolBackendStatus {
+    const container = this.ctx.container;
+    return {
+      schema: "language-tools/backend-status@1",
+      running: container?.running ?? false,
+      starting: this.starting !== undefined,
+      activeRequests: this.activeRequests,
+      maxConcurrentRequests: MAX_CONCURRENT_BACKEND_REQUESTS,
+      inactivityTimeoutMs: INACTIVITY_TIMEOUT_MS,
+    };
+  }
 
-    if (url.pathname === "/__internal/status") {
-      return this.statusResponse();
+  async probe(): Promise<LanguageToolBackendProbe> {
+    const status = this.status();
+    if (!status.running) {
+      return {
+        ...status,
+        reachable: false,
+        provenanceMatches: false,
+      };
     }
 
+    try {
+      const payload = await this.readBackendInfo();
+      const provenanceMatches =
+        payload.software?.version === LANGUAGETOOL_SERVER_VERSION &&
+        payload.software.commit === LANGUAGETOOL_UPSTREAM_COMMIT.slice(0, 7);
+      return {
+        ...status,
+        reachable: true,
+        provenanceMatches,
+      };
+    } catch {
+      return {
+        ...status,
+        reachable: false,
+        provenanceMatches: false,
+      };
+    }
+  }
+
+  async proxyLanguageToolCheck(body: string): Promise<LanguageToolProxyResult> {
     if (this.activeRequests >= MAX_CONCURRENT_BACKEND_REQUESTS) {
-      return jsonResponse(
-        {
-          schema: "language-tools/backend-error@1",
-          error: {
-            code: "backend_concurrency_saturated",
-            retryable: true,
-          },
-        },
-        429,
-      );
+      return {
+        ok: false,
+        code: "backend_concurrency_saturated",
+      };
     }
 
     this.activeRequests += 1;
@@ -50,43 +107,33 @@ export class LanguageToolBackend extends DurableObject<Env> {
         this.starting = undefined;
       });
       await this.starting;
-      return await this.forwardToContainer(request);
+      return await this.forwardCheck(body);
     } catch {
-      return jsonResponse(
-        {
-          schema: "language-tools/backend-error@1",
-          error: {
-            code: "backend_unavailable",
-            retryable: true,
-          },
-        },
-        503,
-      );
+      return {
+        ok: false,
+        code: "backend_unavailable",
+      };
     } finally {
       this.activeRequests -= 1;
     }
   }
 
-  private statusResponse(): Response {
-    const container = this.ctx.container;
-    return jsonResponse({
-      schema: "language-tools/backend-status@1",
-      running: container?.running ?? false,
-      starting: this.starting !== undefined,
-      activeRequests: this.activeRequests,
-      maxConcurrentRequests: MAX_CONCURRENT_BACKEND_REQUESTS,
-      inactivityTimeoutMs: INACTIVITY_TIMEOUT_MS,
-    });
-  }
-
-  private async forwardToContainer(request: Request): Promise<Response> {
+  private async forwardCheck(body: string): Promise<LanguageToolProxyResult> {
     const container = this.containerOrThrow();
-    const url = new URL(request.url);
-    url.protocol = "http:";
-    url.host = "container";
-    const forwarded = new Request(url, request);
-    forwarded.headers.delete("host");
-    return container.getTcpPort(CONTAINER_PORT).fetch(forwarded);
+    const response = await container.getTcpPort(CONTAINER_PORT).fetch("http://container/v2/check", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+        accept: "application/json",
+      },
+      body,
+      signal: AbortSignal.timeout(BACKEND_REQUEST_TIMEOUT_MS),
+    });
+    return {
+      ok: true,
+      status: response.status,
+      body: await readBoundedResponseText(response, BACKEND_RESPONSE_MAX_BYTES),
+    };
   }
 
   private async startAndWaitForPort(): Promise<void> {
@@ -107,22 +154,13 @@ export class LanguageToolBackend extends DurableObject<Env> {
       });
     }
 
+    this.observeExit();
     await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-    const port = container.getTcpPort(CONTAINER_PORT);
     let lastError: unknown;
 
     for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt++) {
       try {
-        const response = await port.fetch("http://container/v2/info", {
-          signal: AbortSignal.timeout(READINESS_REQUEST_TIMEOUT_MS),
-        });
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new Error(`LanguageTool readiness returned HTTP ${response.status}`);
-        }
-        const payload = (await response.json()) as {
-          software?: { commit?: unknown; version?: unknown };
-        };
+        const payload = await this.readBackendInfo();
         if (
           payload.software?.version !== LANGUAGETOOL_SERVER_VERSION ||
           payload.software.commit !== LANGUAGETOOL_UPSTREAM_COMMIT.slice(0, 7)
@@ -139,6 +177,40 @@ export class LanguageToolBackend extends DurableObject<Env> {
     throw new Error("LanguageTool container did not become ready", { cause: lastError });
   }
 
+  private observeExit(): void {
+    if (this.monitoring) {
+      return;
+    }
+    const container = this.ctx.container;
+    if (!container) {
+      return;
+    }
+    this.monitoring = container
+      .monitor()
+      .then(() => console.log("LanguageTool container exited successfully"))
+      .catch((error: unknown) => console.error("LanguageTool container failed", error))
+      .finally(() => {
+        this.monitoring = undefined;
+      });
+    this.ctx.waitUntil(this.monitoring);
+  }
+
+  private async readBackendInfo(): Promise<{
+    software?: { commit?: unknown; version?: unknown };
+  }> {
+    const port = this.containerOrThrow().getTcpPort(CONTAINER_PORT);
+    const response = await port.fetch("http://container/v2/info", {
+      signal: AbortSignal.timeout(READINESS_REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`LanguageTool info returned HTTP ${response.status}`);
+    }
+    return (await response.json()) as {
+      software?: { commit?: unknown; version?: unknown };
+    };
+  }
+
   private containerOrThrow() {
     const container = this.ctx.container;
     if (!container) {
@@ -146,4 +218,35 @@ export class LanguageToolBackend extends DurableObject<Env> {
     }
     return container;
   }
+}
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) {
+    return "";
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (!value) {
+      continue;
+    }
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("Language backend response exceeded the internal bounded size");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
