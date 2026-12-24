@@ -5,6 +5,8 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ mode }) => {
   const production = mode === "production";
+  const localAccessSimulation =
+    !production && process.env.LANGUAGE_TOOLS_LOCAL_ACCESS_SIMULATION === "1";
   const workerName = production ? "language-tools" : "language-tools-dev";
   const hostname = production ? "language.warpgogol.com" : "dev.language.warpgogol.com";
 
@@ -48,9 +50,8 @@ export default defineConfig(({ mode }) => {
           persist: true,
         },
       },
-      access: production
-        ? undefined
-        : {
+      access: localAccessSimulation
+        ? {
             dev: {
               aud: "local-language-tools-dev",
               identity: {
@@ -58,7 +59,8 @@ export default defineConfig(({ mode }) => {
                 service_token_status: true,
               },
             },
-          },
+          }
+        : undefined,
       exports: {
         LanguageToolBackend: exports.durableObject({
           storage: "sqlite",

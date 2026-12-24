@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authenticateServiceConsumer } from "../src/lib/access.js";
+import { authenticateServiceConsumer, serviceTokenCommonName } from "../src/lib/access.js";
 
 function localAccessContext(identity?: Record<string, unknown>): ExecutionContext {
   return {
@@ -9,6 +9,30 @@ function localAccessContext(identity?: Record<string, unknown>): ExecutionContex
     },
   } as unknown as ExecutionContext;
 }
+
+describe("serviceTokenCommonName", () => {
+  it("accepts service-token claims with an empty or absent subject", () => {
+    const base = { type: "app", common_name: "machine.access" };
+    expect(serviceTokenCommonName({ ...base, sub: "" })).toBe("machine.access");
+    expect(serviceTokenCommonName(base)).toBe("machine.access");
+  });
+
+  it("rejects user-shaped or non-service-token claims", () => {
+    expect(
+      serviceTokenCommonName({ type: "app", common_name: "machine.access", sub: "user-id" }),
+    ).toBeUndefined();
+    expect(
+      serviceTokenCommonName({
+        type: "app",
+        common_name: "machine.access",
+        email: "person@example.com",
+      }),
+    ).toBeUndefined();
+    expect(
+      serviceTokenCommonName({ type: "user", common_name: "machine.access", sub: "" }),
+    ).toBeUndefined();
+  });
+});
 
 describe("authenticateServiceConsumer local simulation", () => {
   it("accepts the configured local service-token identity", async () => {

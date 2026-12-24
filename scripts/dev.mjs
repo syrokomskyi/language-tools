@@ -16,7 +16,10 @@ if (forwardedArgs.length > 0) {
 
 const child = spawn(pnpm, cfArgs, {
   cwd: root,
-  env: process.env,
+  env: {
+    ...process.env,
+    LANGUAGE_TOOLS_LOCAL_ACCESS_SIMULATION: "1",
+  },
   stdio: "inherit",
 });
 

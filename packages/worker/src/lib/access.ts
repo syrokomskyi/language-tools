@@ -20,14 +20,6 @@ export async function authenticateServiceConsumer(
     return authenticateLocalSimulation(ctx);
   }
 
-  if (!ctx.access) {
-    throw serviceError(
-      401,
-      "unauthenticated",
-      "Cloudflare Access did not authenticate this Worker invocation.",
-    );
-  }
-
   const teamDomain = normalizeTeamDomain(env.LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN);
   const policyAud = env.LANGUAGE_TOOLS_ACCESS_POLICY_AUD;
   if (!teamDomain || !policyAud) {
@@ -74,7 +66,7 @@ export async function authenticateServiceConsumer(
     }
   }
 
-  if (ctx.access.aud && !audienceMatches(payload.aud, ctx.access.aud)) {
+  if (ctx.access?.aud && !audienceMatches(payload.aud, ctx.access.aud)) {
     throw serviceError(
       403,
       "forbidden",
@@ -86,7 +78,7 @@ export async function authenticateServiceConsumer(
 
   return {
     accessConsumerId: commonName,
-    aud: ctx.access.aud,
+    aud: ctx.access?.aud,
   };
 }
 
@@ -115,7 +107,7 @@ async function authenticateLocalSimulation(ctx: ExecutionContext): Promise<Acces
 
   return {
     accessConsumerId: serviceTokenId,
-    aud: ctx.access.aud,
+    aud: ctx.access?.aud,
   };
 }
 
@@ -145,11 +137,17 @@ function remoteJwks(teamDomain: string) {
   return jwks;
 }
 
-function serviceTokenCommonName(payload: JWTPayload): string | undefined {
-  if (payload.type !== "app" || payload.sub !== "") {
+export function serviceTokenCommonName(payload: JWTPayload): string | undefined {
+  if (
+    payload.type !== "app" ||
+    (payload.sub !== undefined && payload.sub !== "") ||
+    payload.email !== undefined
+  ) {
     return undefined;
   }
-  return typeof payload.common_name === "string" && payload.common_name.endsWith(".access")
+  return typeof payload.common_name === "string" &&
+    payload.common_name.length > 0 &&
+    payload.common_name.length <= 256
     ? payload.common_name
     : undefined;
 }
@@ -169,7 +167,10 @@ function normalizeTeamDomain(value: string | undefined): string | undefined {
   if (!value) {
     return undefined;
   }
-  return value.endsWith("/") ? value.slice(0, -1) : value;
+  const normalized = value.endsWith("/") ? value.slice(0, -1) : value;
+  return /^https:\/\/[a-z0-9][a-z0-9.-]*\.cloudflareaccess\.com$/.test(normalized)
+    ? normalized
+    : undefined;
 }
 
 function audienceMatches(aud: JWTPayload["aud"], expected: string): boolean {
