@@ -1,39 +1,13 @@
-# Next Steps
+# Next steps
 
-Your Forge project is ready. The next step is mandatory: run `/forge-bootstrap` to configure your project interactively.
+The current product state and verification commands are in `README.md`; point-in-time platform-kernel evidence is in `docs/evidence/platform-kernel-2026-12-24.md`.
 
-## Step 1: Configure your project (required)
+Immediate Phase 1 remainder:
 
-Run `/forge-bootstrap` now. It will ask you:
+1. obtain deliberate operator approval and Cloudflare authentication;
+2. run `pnpm provision:dev -- --apply` for the isolated dev environment;
+3. verify public `/`, unauthenticated `/v1` denial, and service-token-authenticated `/v1` behavior at `dev.language.warpgogol.com`;
+4. record remote cold-start, memory, active-time, concurrency, and cost evidence before finalizing numeric limits;
+5. only after that evidence, start Phase 2 async evaluations, encrypted retention lifecycle, cache artifacts, editorial policy, and baseline diffing.
 
-- Which language the AI should communicate with you in
-- Which language project documentation should be written in (defaults to English)
-- Whether you prefer a business or creative working style
-- Your name and how you want to be addressed
-- Your stack configuration (or migrate an existing project)
-
-This step is required before any work begins — it sets up language preferences, communication style, and project bindings.
-
-## Step 2: Start creating
-
-After configuration, tell the AI agent what you want to build. Describe your idea in your own words — a website, a game, a blog, a tool — and the system will set everything up and start creating with you.
-
-## Alternative: Bring your existing project
-
-If you already have a project elsewhere and want to move it into Forge, tell the AI agent:
-
-> I want to bring my existing project into Forge.
-
-The system will guide you through the process — it detects your project type, migrates the code (including `.env` and git-ignored files), optionally transfers git history, and verifies the build.
-
-The fixed branch model is described in `packages/forge/docs/branch-model.md` in the Forge package — branches, sessions, integration, releases, and outbound rules.
-
-
-## Adopt the fixed branch model
-
-This repository is not on the fixed branch model yet. To adopt it, run by hand:
-
-```sh
-git add -A && git commit -m "chore: scaffold language-tools with Forge"
-pnpm exec forge flow.install
-```
+Do not follow the original generic Forge bootstrap instructions in this repository; the product is already governed as a managed product from the Warpgogol business control plane.
