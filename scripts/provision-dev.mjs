@@ -103,13 +103,24 @@ async function main() {
     : deployDevWorker({ teamDomain, aud: appOutcome.application.aud });
   const verification = noDeploy
     ? { status: "not-run", reason: "--no-deploy" }
-    : await verifyDevAccess({
-        teamDomain,
-        aud: appOutcome.application.aud,
-        clientId: tokenOutcome.clientId,
-        clientSecret: tokenOutcome.clientSecret,
-      });
+    : deployOutcome.status !== "deployed"
+      ? { status: "not-run", reason: "deployment did not complete" }
+      : await verifyDevAccessSafely({
+          teamDomain,
+          aud: appOutcome.application.aud,
+          clientId: tokenOutcome.clientId,
+          clientSecret: tokenOutcome.clientSecret,
+        });
   const rotationCompletion = completeRotationOverlap(tokenOutcome, verification);
+
+  if (
+    deployOutcome.status === "error" ||
+    verification.status === "error" ||
+    verification.status === "fail" ||
+    rotationCompletion.status === "error"
+  ) {
+    process.exitCode = 1;
+  }
 
   printResult({
     status:
@@ -562,6 +573,17 @@ function deployDevWorker({ teamDomain, aud }) {
     exitCode: result.status,
     outputTail: redact(`${result.stdout}\n${result.stderr}`.split("\n").slice(-30).join("\n")),
   };
+}
+
+async function verifyDevAccessSafely(options) {
+  try {
+    return await verifyDevAccess(options);
+  } catch (error) {
+    return {
+      status: "error",
+      message: redact(error instanceof Error ? error.message : String(error)),
+    };
+  }
 }
 
 async function verifyDevAccess({ clientId, clientSecret }) {
