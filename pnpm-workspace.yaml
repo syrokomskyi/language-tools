@@ -1,2 +1,9 @@
 packages:
   - packages/*
+
+overrides:
+  "@cloudflare/config": "1.1.1"
+  "@cloudflare/runtime-types": "1.0.3"
+  "@cloudflare/build-output-utils": "1.0.2"
+  miniflare: "5.20261208.1"
+  workerd: "1.20261208.1"

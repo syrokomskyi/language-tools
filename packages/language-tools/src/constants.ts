@@ -1,0 +1,24 @@
+export const CONTRACT_VERSION = "v1";
+export const CLIENT_VERSION = "0.1.0";
+export const LANGUAGETOOL_SERVER_VERSION = "6.8";
+export const LANGUAGETOOL_UPSTREAM_COMMIT = "e807fcde6a6506191e1470744d2345da28c26be6";
+export const BACKEND_SECURITY_OVERLAY_REVISION = "secoverlay-1";
+export const CAPABILITY_REVISION =
+  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.no-cache-1";
+
+export const SYNC_CHECK_LIMITS = Object.freeze({
+  maxPayloadBytes: 64 * 1024,
+  maxSegments: 64,
+  maxSegmentChars: 4_000,
+  maxTotalChars: 32_000,
+  maxReplacements: 5,
+});
+
+export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;
+export const LANGUAGE_STATUSES = [
+  "verified",
+  "supported",
+  "experimental",
+  "spell-only",
+  "unsupported",
+] as const;

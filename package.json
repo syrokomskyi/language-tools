@@ -10,12 +10,26 @@
     "clean": "node scripts/clean.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run --passWithNoTests",
-    "upgrade-packages": "pnpm up"
+    "test": "pnpm build && vitest run --passWithNoTests",
+    "upgrade-packages": "pnpm up",
+    "build": "pnpm -r --if-present build",
+    "build:check": "pnpm -r --if-present build:check",
+    "typecheck": "pnpm build:check",
+    "types": "pnpm --dir packages/worker exec cf workers types",
+    "dev": "node scripts/dev.mjs",
+    "cf:build": "pnpm --dir packages/worker exec cf build",
+    "deploy:dry-run": "pnpm --dir packages/worker exec cf deploy --dry-run",
+    "image:build": "node scripts/container-build.mjs",
+    "measure": "pnpm --filter @warpgogol/language-tools-measure start",
+    "provision:dev": "node scripts/provision-dev.mjs"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.3",
+    "@types/node": "24.19.4",
+    "cf": "1.1.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2",
+    "vite": "8.4.4",
     "vitest": "^5.1.2"
   }
 }
