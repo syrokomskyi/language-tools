@@ -424,9 +424,21 @@ export const evaluationEvidenceSchema = z.object({
     status: z.literal("not-requested"),
   }),
   cache: z.object({
-    status: z.literal("disabled"),
-    hits: z.literal(0),
-    misses: z.literal(0),
+    status: z.enum(["enabled", "disabled"]),
+    hits: z.number().int().nonnegative(),
+    misses: z.number().int().nonnegative(),
+    writeFailures: z.number().int().nonnegative().optional(),
+    invalidArtifacts: z.number().int().nonnegative().optional(),
+    lookupFailures: z.number().int().nonnegative().optional(),
+    artifactDigest: z
+      .string()
+      .regex(/^sha256:[a-f0-9]{64}$/)
+      .optional(),
+    artifactIds: z
+      .array(z.string().regex(/^sha256:[a-f0-9]{64}$/))
+      .max(16)
+      .optional(),
+    artifactIdsTruncated: z.boolean().optional(),
   }),
   provenance: z.object({
     backend: z.literal("languagetool"),

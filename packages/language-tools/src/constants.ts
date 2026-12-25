@@ -4,7 +4,7 @@ export const LANGUAGETOOL_SERVER_VERSION = "6.8";
 export const LANGUAGETOOL_UPSTREAM_COMMIT = "e807fcde6a6506191e1470744d2345da28c26be6";
 export const BACKEND_SECURITY_OVERLAY_REVISION = "secoverlay-1";
 export const CAPABILITY_REVISION =
-  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.no-cache-1";
+  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-1";
 
 export const SYNC_CHECK_LIMITS = Object.freeze({
   maxPayloadBytes: 64 * 1024,
@@ -16,11 +16,11 @@ export const SYNC_CHECK_LIMITS = Object.freeze({
 });
 
 export const EVALUATION_LIMITS = Object.freeze({
-  maxPayloadBytes: 1024 * 1024,
-  maxDocuments: 64,
-  maxSegments: 512,
+  maxPayloadBytes: 8 * 1024 * 1024,
+  maxDocuments: 256,
+  maxSegments: 32_768,
   maxSegmentChars: 4_000,
-  maxTotalChars: 256_000,
+  maxTotalChars: 1_000_000,
   maxFindings: 5_000,
 });
 

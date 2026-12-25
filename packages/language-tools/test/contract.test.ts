@@ -7,6 +7,7 @@ import {
   evaluationCreateRequestSchema,
   evaluationEvidenceSchema,
   cloudflareServiceTokenHeaders,
+  type EvaluationEvidence,
 } from "../src/index.js";
 
 describe("checkRequestSchema", () => {
@@ -109,71 +110,105 @@ describe("evaluation contract", () => {
     expect(evaluationCreateRequestSchema.parse(validCreate()).tenantNamespace).toBe("warpgogol");
   });
 
-  it("preserves document identity in evaluation coverage facts", () => {
-    const evidence = {
-      schema: "language-tools/evaluation-evidence@1",
-      evaluationId: "eval_test",
-      tenantNamespace: "warpgogol",
-      detailLevel: "standard",
-      inputDigests: {
-        bundle: `sha256:${"0".repeat(64)}`,
-        corpus: `sha256:${"1".repeat(64)}`,
-        policy: `sha256:${"2".repeat(64)}`,
-        baseline: `sha256:${"3".repeat(64)}`,
-      },
-      coverage: {
-        status: "covered",
-        facts: [
-          {
-            documentId: "doc-1",
-            segmentId: "s1",
-            lang: "de",
-            status: "supported",
-            checked: true,
-          },
-        ],
-        violations: [],
-      },
-      findings: [],
-      baselineDiff: {
-        new: [],
-        matched: [],
-        stale: [],
-        counts: {
-          newFindings: 0,
-          matchedBaselineEntries: 0,
-          staleBaselineEntries: 0,
-          suppressedFindings: 0,
+  const validEvidence = (): EvaluationEvidence => ({
+    schema: "language-tools/evaluation-evidence@1",
+    evaluationId: "eval_test",
+    tenantNamespace: "warpgogol",
+    detailLevel: "standard",
+    inputDigests: {
+      bundle: `sha256:${"0".repeat(64)}`,
+      corpus: `sha256:${"1".repeat(64)}`,
+      policy: `sha256:${"2".repeat(64)}`,
+      baseline: `sha256:${"3".repeat(64)}`,
+    },
+    coverage: {
+      status: "covered",
+      facts: [
+        {
+          documentId: "doc-1",
+          segmentId: "s1",
+          lang: "de",
+          status: "supported",
+          checked: true,
         },
+      ],
+      violations: [],
+    },
+    findings: [],
+    baselineDiff: {
+      new: [],
+      matched: [],
+      stale: [],
+      counts: {
+        newFindings: 0,
+        matchedBaselineEntries: 0,
+        staleBaselineEntries: 0,
+        suppressedFindings: 0,
       },
-      semanticDiff: { status: "not-requested" },
-      cache: { status: "disabled", hits: 0, misses: 0 },
-      provenance: {
-        backend: "languagetool",
-        capabilityRevision: "test",
-        productRevision: "test",
-        bundleRevision: "bundle-1",
-        corpusSchema: "test/corpus@1",
-        policySchema: "language-tools/editorial-policy@1",
-        baselineSchema: "test/baseline@1",
-        editorialRevision: "editorial-1",
+    },
+    semanticDiff: { status: "not-requested" },
+    cache: { status: "disabled", hits: 0, misses: 0 },
+    provenance: {
+      backend: "languagetool",
+      capabilityRevision: "test",
+      productRevision: "test",
+      bundleRevision: "bundle-1",
+      corpusSchema: "test/corpus@1",
+      policySchema: "language-tools/editorial-policy@1",
+      baselineSchema: "test/baseline@1",
+      editorialRevision: "editorial-1",
+    },
+    errors: [],
+    verdict: {
+      status: "pass",
+      summary: {
+        newFindings: 0,
+        staleBaselineEntries: 0,
+        coverageViolations: 0,
+        suppressedFindings: 0,
       },
-      errors: [],
-      verdict: {
-        status: "pass",
-        summary: {
-          newFindings: 0,
-          staleBaselineEntries: 0,
-          coverageViolations: 0,
-          suppressedFindings: 0,
-        },
-      },
-    };
+    },
+  });
 
-    expect(evaluationEvidenceSchema.parse(evidence).coverage.facts[0]).toMatchObject({
+  it("preserves document identity in evaluation coverage facts", () => {
+    expect(evaluationEvidenceSchema.parse(validEvidence()).coverage.facts[0]).toMatchObject({
       documentId: "doc-1",
       segmentId: "s1",
     });
+  });
+
+  it("accepts honest enabled cache evidence with bounded diagnostic artifact ids", () => {
+    const evidence = validEvidence();
+    evidence.cache = {
+      status: "enabled",
+      hits: 129,
+      misses: 1,
+      writeFailures: 0,
+      invalidArtifacts: 0,
+      lookupFailures: 0,
+      artifactDigest: `sha256:${"4".repeat(64)}`,
+      artifactIds: Array.from({ length: 16 }, () => `sha256:${"5".repeat(64)}`),
+      artifactIdsTruncated: true,
+    };
+
+    expect(evaluationEvidenceSchema.parse(evidence).cache).toMatchObject({
+      status: "enabled",
+      hits: 129,
+      misses: 1,
+      artifactIdsTruncated: true,
+    });
+  });
+
+  it("rejects unbounded diagnostic cache artifact id lists", () => {
+    const evidence = validEvidence();
+    evidence.cache = {
+      status: "enabled",
+      hits: 0,
+      misses: 1,
+      artifactIds: Array.from({ length: 17 }, () => `sha256:${"5".repeat(64)}`),
+    };
+
+    expect(evaluationEvidenceSchema.safeParse(evidence).success).toBe(false);
   });
 
   it("fails closed when create and bundle tenant namespaces differ", () => {
