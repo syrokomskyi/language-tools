@@ -358,8 +358,16 @@ function analyzeScheduling(outputScheduling, rows, execution) {
 }
 
 function analyzeContainerInstances(applicationId, execution) {
+  const controlPlaneApplicationId = applicationId.replaceAll("-", "");
   const data = JSON.parse(
-    cfRaw(["containers", "applications", "instances", "list", "--application-id", applicationId]),
+    cfRaw([
+      "containers",
+      "applications",
+      "instances",
+      "list",
+      "--application-id",
+      controlPlaneApplicationId,
+    ]),
   );
   const rows = (Array.isArray(data) ? data : []).map((instance) => ({
     id: instance.id,
