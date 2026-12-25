@@ -24,6 +24,27 @@ export function scheduleEvaluationChunks<T extends EvaluationChunkSchedulingInpu
   if (laneCount === 0) {
     return [];
   }
+  const seenIndexes = new Set<number>();
+  for (const chunk of chunks) {
+    if (
+      !Number.isInteger(chunk.index) ||
+      chunk.index < 0 ||
+      !Number.isFinite(chunk.charCount) ||
+      chunk.charCount < 0 ||
+      !Number.isFinite(chunk.segmentCount) ||
+      chunk.segmentCount < 0
+    ) {
+      throw new Error(
+        "evaluation chunk scheduling metadata must contain non-negative finite counts",
+      );
+    }
+    if (seenIndexes.has(chunk.index)) {
+      throw new Error(
+        "evaluation chunk scheduling metadata must not contain duplicate chunk indexes",
+      );
+    }
+    seenIndexes.add(chunk.index);
+  }
 
   const lanes = Array.from({ length: laneCount }, (_, laneIndex) => ({
     laneIndex,

@@ -58,4 +58,11 @@ describe("scheduleEvaluationChunks", () => {
     expect(scheduleEvaluationChunks([], 2)).toEqual([]);
     expect(() => scheduleEvaluationChunks([chunk(0, 10)], 0)).toThrow();
   });
+
+  it("fails closed on duplicate indexes or invalid scheduling metadata", () => {
+    expect(() => scheduleEvaluationChunks([chunk(0, 10), chunk(0, 20)], 2)).toThrow();
+    expect(() => scheduleEvaluationChunks([chunk(0, Number.NaN)], 2)).toThrow();
+    expect(() => scheduleEvaluationChunks([chunk(-1, 10)], 2)).toThrow();
+    expect(() => scheduleEvaluationChunks([chunk(0, -1)], 2)).toThrow();
+  });
 });
