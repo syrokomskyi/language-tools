@@ -1,4 +1,6 @@
 import type { EvaluationStatus } from "@warpgogol/language-tools";
+import { cleanupOrphanCacheArtifacts } from "./cache-lifecycle.js";
+import { CACHE_ORPHAN_GRACE_MS } from "./cache-lifecycle.js";
 import {
   deleteExpiredEvaluationInputArtifactRows,
   ensureEvaluationSchema,
@@ -13,17 +15,20 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 export const INPUT_ARTIFACT_RETENTION_MS = DAY_MS;
 export const RESULT_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
 export const CACHE_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
+export const CACHE_ORPHAN_GRACE_MS_DEFAULT = CACHE_ORPHAN_GRACE_MS;
 
 export type EvaluationRetentionPolicy = {
   inputArtifactMs: number;
   resultArtifactMs: number;
   cacheArtifactMs: number;
+  cacheOrphanGraceMs: number;
 };
 
 export function evaluationRetentionPolicy(env: {
   LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS?: string;
   LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS?: string;
   LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS?: string;
+  LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS?: string;
 }): EvaluationRetentionPolicy {
   return {
     inputArtifactMs: shortenedDevRetentionMs(
@@ -40,6 +45,11 @@ export function evaluationRetentionPolicy(env: {
       env.LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS,
       CACHE_ARTIFACT_RETENTION_MS,
       "LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS",
+    ),
+    cacheOrphanGraceMs: shortenedDevRetentionMs(
+      env.LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS,
+      CACHE_ORPHAN_GRACE_MS_DEFAULT,
+      "LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS",
     ),
   };
 }
@@ -69,6 +79,10 @@ export type EvaluationRetentionCleanupSummary = {
   chunkResultArtifactsDeleted: number;
   resultArtifactsDeleted: number;
   cacheArtifactsDeleted: number;
+  cacheOrphanCandidates: number;
+  cacheOrphansCurrent: number;
+  cacheOrphansDeleted: number;
+  cacheOrphansUnknown: number;
   jobRowsDeleted: number;
   inputArtifactRowsDeleted: number;
 };
@@ -110,6 +124,9 @@ export async function cleanupEvaluationRetention(
     (key) => !key.includes("/chunks/"),
   );
   const cacheArtifactsDeleted = await deleteExpiredObjects(env, "cache/", cacheCutoffMs);
+  const cacheOrphans = await cleanupOrphanCacheArtifacts(env.EVALUATION_ARTIFACTS, {
+    graceMs: retention.cacheOrphanGraceMs,
+  });
   const jobRowsDeleted = await deleteExpiredJobRows(env, metadataCutoffIso);
   const inputArtifactRowsDeleted = await deleteExpiredEvaluationInputArtifactRows(
     env,
@@ -123,6 +140,10 @@ export async function cleanupEvaluationRetention(
     chunkResultArtifactsDeleted,
     resultArtifactsDeleted,
     cacheArtifactsDeleted,
+    cacheOrphanCandidates: cacheOrphans.candidateObjects,
+    cacheOrphansCurrent: cacheOrphans.classifiedCurrent,
+    cacheOrphansDeleted: cacheOrphans.deletedObjects,
+    cacheOrphansUnknown: cacheOrphans.classifiedUnknown,
     jobRowsDeleted,
     inputArtifactRowsDeleted,
   };

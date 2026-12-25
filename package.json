@@ -26,7 +26,8 @@
     "probe:retention-efficacy": "node scripts/probe-retention-efficacy.mjs",
     "probe:failure-injection-privacy": "node scripts/probe-failure-injection-privacy.mjs",
     "probe:conformance": "node scripts/probe-conformance.mjs",
-    "probe:private-conformance": "node scripts/probe-private-conformance.mjs"
+    "probe:private-conformance": "node scripts/probe-private-conformance.mjs",
+    "probe:cache-orphan-lifecycle": "node scripts/probe-cache-orphan-lifecycle.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.3",

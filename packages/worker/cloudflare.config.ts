@@ -72,6 +72,9 @@ export default defineConfig(({ mode }) => {
         LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: bindings.text(
           devRetentionOverride("LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS"),
         ),
+        LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS: bindings.text(
+          devRetentionOverride("LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS"),
+        ),
         LANGUAGE_TOOLS_DEV_FAILURE_INJECTION: bindings.text(
           production ? "" : (process.env.LANGUAGE_TOOLS_DEV_FAILURE_INJECTION ?? ""),
         ),

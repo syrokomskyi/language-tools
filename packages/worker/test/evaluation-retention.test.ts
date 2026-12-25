@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CACHE_ORPHAN_GRACE_MS } from "../src/lib/cache-lifecycle.js";
 import {
   cleanupEvaluationRetention,
   evaluationEphemeralInputObjectDeletable,
@@ -78,8 +79,17 @@ function retentionFixture(retentionRows: RetentionRow[] = []) {
           cursor: undefined,
         };
       },
+      async get() {
+        return null;
+      },
       async delete(keys: string[]) {
         deletedKeys.push(keys);
+        for (const key of keys) {
+          const index = objects.findIndex((object) => object.key === key);
+          if (index >= 0) {
+            objects.splice(index, 1);
+          }
+        }
       },
     },
     EVALUATION_DB: {
@@ -118,17 +128,20 @@ describe("evaluationRetentionPolicy", () => {
       inputArtifactMs: INPUT_ARTIFACT_RETENTION_MS,
       resultArtifactMs: RESULT_ARTIFACT_RETENTION_MS,
       cacheArtifactMs: CACHE_ARTIFACT_RETENTION_MS,
+      cacheOrphanGraceMs: CACHE_ORPHAN_GRACE_MS,
     });
     expect(
       evaluationRetentionPolicy({
         LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: "",
         LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: "",
         LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: "",
+        LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS: "",
       }),
     ).toEqual({
       inputArtifactMs: INPUT_ARTIFACT_RETENTION_MS,
       resultArtifactMs: RESULT_ARTIFACT_RETENTION_MS,
       cacheArtifactMs: CACHE_ARTIFACT_RETENTION_MS,
+      cacheOrphanGraceMs: CACHE_ORPHAN_GRACE_MS,
     });
   });
 
@@ -138,11 +151,13 @@ describe("evaluationRetentionPolicy", () => {
         LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: "120000",
         LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: "600000",
         LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: "600000",
+        LANGUAGE_TOOLS_DEV_CACHE_ORPHAN_GRACE_MS: "120000",
       }),
     ).toEqual({
       inputArtifactMs: 120_000,
       resultArtifactMs: 600_000,
       cacheArtifactMs: 600_000,
+      cacheOrphanGraceMs: 120_000,
     });
   });
 
@@ -182,6 +197,10 @@ describe("cleanupEvaluationRetention", () => {
       chunkResultArtifactsDeleted: 1,
       resultArtifactsDeleted: 1,
       cacheArtifactsDeleted: 2,
+      cacheOrphanCandidates: 2,
+      cacheOrphansCurrent: 0,
+      cacheOrphansDeleted: 0,
+      cacheOrphansUnknown: 2,
       jobRowsDeleted: 7,
       inputArtifactRowsDeleted: 7,
     });
