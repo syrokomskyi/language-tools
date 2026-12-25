@@ -83,6 +83,7 @@ const artifactLifecycle = options.artifactBucketName
       evaluationId: options.evaluationId,
       cachePrefix: options.cachePrefix,
       managedInputArtifactId: preparationOutput?.managedInputArtifactId,
+      evidenceRef: workflow.output?.evidenceRef,
       d1DatabaseId,
     })
   : undefined;
@@ -402,6 +403,7 @@ function analyzeArtifactLifecycle({
   evaluationId,
   cachePrefix,
   managedInputArtifactId,
+  evidenceRef,
   d1DatabaseId,
 }) {
   const list = (prefix) => {
@@ -436,7 +438,10 @@ function analyzeArtifactLifecycle({
     return allRows.map((object) => ({
       key: object.key,
       size: object.size,
-      uploaded: object.uploaded,
+      uploaded: object.uploaded ?? object.last_modified,
+      etag: object.etag,
+      sha256: object.custom_metadata?.sha256,
+      schema: object.custom_metadata?.schema,
     }));
   };
   const inputObjects = list(`input/evaluations/${evaluationId}/`);
@@ -482,6 +487,15 @@ function analyzeArtifactLifecycle({
       objectCount: finalEvidenceObjects.length,
       bytes: finalEvidenceObjects[0]?.size,
       uploaded: finalEvidenceObjects[0]?.uploaded,
+      sha256: finalEvidenceObjects[0]?.sha256,
+      schema: finalEvidenceObjects[0]?.schema,
+      evidenceRefMatches:
+        evidenceRef && finalEvidenceObjects[0]?.sha256
+          ? evidenceRef === `sha256:${finalEvidenceObjects[0].sha256}`
+          : undefined,
+      schemaValid: finalEvidenceObjects[0]?.schema
+        ? finalEvidenceObjects[0].schema === "language-tools/evaluation-evidence@1"
+        : undefined,
     },
     cacheArtifacts: cachePrefix
       ? {
