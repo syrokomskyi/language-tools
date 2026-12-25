@@ -148,7 +148,7 @@ export async function executeCheck(options: {
   };
 }
 
-async function analyzeSegment(options: {
+export async function analyzeSegment(options: {
   segment: CheckRequest["segments"][number];
   effectiveLang: string;
   backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
@@ -317,7 +317,7 @@ function enforceCheckLimits(request: CheckRequest): void {
   }
 }
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
   worker: (item: T) => Promise<R>,

@@ -12,3 +12,8 @@ docs/.index/
 .cloudflare/
 artifacts/
 coverage/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example

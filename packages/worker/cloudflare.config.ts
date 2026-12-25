@@ -30,6 +30,13 @@ export default defineConfig(({ mode }) => {
       previewUrls: false,
       env: {
         CF_VERSION_METADATA: bindings.versionMetadata(),
+        EVALUATION_DB: bindings.d1({
+          name: `${workerName}-evaluations`,
+        }),
+        EVALUATION_ARTIFACTS: bindings.r2({
+          name: `${workerName}-artifacts`,
+        }),
+        LANGUAGE_TOOLS_INPUT_KEK: bindings.secret(),
         LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN: bindings.text(
           process.env.LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN ?? "",
         ),
@@ -65,6 +72,15 @@ export default defineConfig(({ mode }) => {
         LanguageToolBackend: exports.durableObject({
           storage: "sqlite",
           container: languageToolContainer,
+        }),
+        EvaluationWorkflow: exports.workflow({
+          name: `${workerName}-evaluations`,
+          limits: { steps: 1_000 },
+          concurrency: { limit: 2 },
+          defaultRetention: {
+            successRetention: "3 days",
+            errorRetention: "7 days",
+          },
         }),
       },
     },

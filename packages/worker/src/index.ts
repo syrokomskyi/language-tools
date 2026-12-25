@@ -1,9 +1,27 @@
-import { CAPABILITY_REVISION, SYNC_CHECK_LIMITS } from "@warpgogol/language-tools";
+import {
+  CAPABILITY_REVISION,
+  EVALUATION_LIMITS,
+  SYNC_CHECK_LIMITS,
+  evaluationResultResponseSchema,
+  type EvaluationCreateRequest,
+} from "@warpgogol/language-tools";
 import type { LanguageToolBackendProbe } from "./durable-object.js";
 import { authenticateServiceConsumer } from "./lib/access.js";
 import { readBoundedJsonText } from "./lib/bounded-body.js";
 import { capabilitiesDocument } from "./lib/capabilities.js";
 import { executeCheck, parseCheckRequest } from "./lib/check.js";
+import { canonicalJson, encryptInputText, sha256Hex } from "./lib/evaluation-crypto.js";
+import { parseEvaluationCreateRequest } from "./lib/evaluation-engine.js";
+import {
+  deleteArtifact,
+  findEvaluationJobByIdempotency,
+  getEvaluationJobById,
+  insertEvaluationJob,
+  markEvaluationFailed,
+  putJsonArtifact,
+  readJsonArtifact,
+  type EvaluationJobRecord,
+} from "./lib/evaluation-store.js";
 import { landingResponse } from "./lib/landing.js";
 import { disposeRpcValue, withTimeout } from "./lib/rpc.js";
 import {
@@ -15,6 +33,7 @@ import {
 } from "./lib/service-error.js";
 
 export { LanguageToolBackend } from "./durable-object.js";
+export { EvaluationWorkflow } from "./workflow.js";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -78,15 +97,257 @@ async function routeRequest(
     return jsonResponse(response);
   }
 
-  if (url.pathname === "/v1/evaluations" || url.pathname.startsWith("/v1/evaluations/")) {
-    throw serviceError(
-      501,
-      "not_implemented",
-      "Asynchronous evaluations are part of the v1 contract but are not implemented in the platform-kernel slice.",
-    );
+  if (url.pathname === "/v1/evaluations") {
+    requireMethod(request, "POST");
+    if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      throw serviceError(
+        415,
+        "unsupported_media_type",
+        "POST /v1/evaluations requires application/json.",
+      );
+    }
+    const bodyText = await readBoundedJsonText(request, EVALUATION_LIMITS.maxPayloadBytes);
+    const evaluationRequest = parseEvaluationCreateRequest(bodyText);
+    const created = await createEvaluation({
+      request: evaluationRequest,
+      accessConsumerId: consumer.accessConsumerId,
+      origin: new URL(request.url).origin,
+      env,
+      ctx,
+    });
+    return jsonResponse(created.body, created.status);
+  }
+
+  if (url.pathname.startsWith("/v1/evaluations/")) {
+    requireMethod(request, "GET");
+    const evaluationId = decodeURIComponent(url.pathname.slice("/v1/evaluations/".length));
+    if (!evaluationId || evaluationId.includes("/")) {
+      throw serviceError(404, "not_found", "The requested evaluation does not exist.");
+    }
+    const response = await evaluationResult({
+      evaluationId,
+      accessConsumerId: consumer.accessConsumerId,
+      env,
+    });
+    return jsonResponse(response);
   }
 
   throw serviceError(404, "not_found", "The requested Language Tools resource does not exist.");
+}
+
+async function createEvaluation(options: {
+  request: EvaluationCreateRequest;
+  accessConsumerId: string;
+  origin: string;
+  env: Env;
+  ctx: ExecutionContext;
+}): Promise<{ status: number; body: unknown }> {
+  const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
+  const canonicalRequest = canonicalJson(options.request);
+  const requestDigest = `sha256:${await sha256Hex(canonicalRequest)}`;
+
+  if (options.request.idempotencyKey) {
+    const existing = await findEvaluationJobByIdempotency(
+      options.env,
+      tenantScope,
+      options.request.idempotencyKey,
+    );
+    if (existing) {
+      if (existing.requestDigest !== requestDigest) {
+        throw serviceError(
+          409,
+          "idempotency_conflict",
+          "The idempotency key was already used with a different evaluation request.",
+          false,
+        );
+      }
+      return {
+        status: 200,
+        body: evaluationCreatedBody(existing, options.origin),
+      };
+    }
+  }
+
+  const evaluationId = `eval_${crypto.randomUUID()}`;
+  const inputPlaintext = canonicalJson(options.request.inputBundle);
+  const inputDigest = `sha256:${await sha256Hex(inputPlaintext)}`;
+  const inputArtifactKey = `input/evaluations/${evaluationId}.encrypted.json`;
+  const resultArtifactKey = `results/evaluations/${evaluationId}.json`;
+  const envelope = await encryptInputText({
+    plaintext: inputPlaintext,
+    evaluationId,
+    inputDigest,
+    kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
+  });
+  await putJsonArtifact(options.env, inputArtifactKey, envelope);
+  const inputBytes = new TextEncoder().encode(inputPlaintext).byteLength;
+  const segmentCount = options.request.inputBundle.corpus.documents.reduce(
+    (sum, document) => sum + document.segments.length,
+    0,
+  );
+  const job: EvaluationJobRecord = {
+    evaluationId,
+    tenantScope,
+    tenantNamespace: options.request.tenantNamespace,
+    status: "queued",
+    createdAt: new Date().toISOString(),
+    detailLevel: options.request.detailLevel ?? "minimal",
+    inputDigest,
+    requestDigest,
+    ...(options.request.idempotencyKey ? { idempotencyKey: options.request.idempotencyKey } : {}),
+    inputArtifactKey,
+    resultArtifactKey,
+    inputBytes,
+    segmentCount,
+    documentCount: options.request.inputBundle.corpus.documents.length,
+    workflowInstanceId: evaluationId,
+  };
+
+  try {
+    await insertEvaluationJob(options.env, job);
+  } catch (error) {
+    if (options.request.idempotencyKey) {
+      const existing = await findEvaluationJobByIdempotency(
+        options.env,
+        tenantScope,
+        options.request.idempotencyKey,
+      );
+      await deleteArtifact(options.env, inputArtifactKey).catch(() => undefined);
+      if (existing) {
+        if (existing.requestDigest === requestDigest) {
+          return {
+            status: 200,
+            body: evaluationCreatedBody(existing, options.origin),
+          };
+        }
+        throw serviceError(
+          409,
+          "idempotency_conflict",
+          "The idempotency key was already used with a different evaluation request.",
+          false,
+        );
+      }
+    }
+    throw error;
+  }
+
+  try {
+    await options.ctx.exports.EvaluationWorkflow.create({
+      id: evaluationId,
+      params: {
+        evaluationId,
+        tenantScope,
+        tenantNamespace: options.request.tenantNamespace,
+        accessConsumerId: options.accessConsumerId,
+        detailLevel: job.detailLevel,
+        inputArtifactKey,
+        resultArtifactKey,
+        inputDigest,
+      },
+      retention: {
+        successRetention: "3 days",
+        errorRetention: "7 days",
+      },
+    });
+  } catch (error) {
+    await markEvaluationFailed({
+      env: options.env,
+      evaluationId,
+      errorCode: "workflow_unavailable",
+      errorMessage: "Evaluation workflow could not be started.",
+    }).catch(() => undefined);
+    await deleteArtifact(options.env, inputArtifactKey).catch(() => undefined);
+    throw serviceError(
+      503,
+      "workflow_unavailable",
+      "Evaluation workflow could not be started.",
+      true,
+      {
+        cause: error instanceof Error ? error.name : "unknown",
+      },
+    );
+  }
+
+  return {
+    status: 202,
+    body: evaluationCreatedBody(job, options.origin),
+  };
+}
+
+function evaluationCreatedBody(job: EvaluationJobRecord, origin: string) {
+  return {
+    schema: "language-tools/evaluation-created@1" as const,
+    evaluationId: job.evaluationId,
+    status: job.status,
+    statusUrl: `${origin}/v1/evaluations/${encodeURIComponent(job.evaluationId)}`,
+    inputDigests: {
+      bundle: job.inputDigest,
+    },
+  };
+}
+
+async function evaluationResult(options: {
+  evaluationId: string;
+  accessConsumerId: string;
+  env: Env;
+}): Promise<unknown> {
+  const job = await getEvaluationJobById(options.env, options.evaluationId);
+  const scopeConsumer = job?.tenantScope.split("\u001f")[0];
+  if (!job || scopeConsumer !== options.accessConsumerId) {
+    throw serviceError(404, "not_found", "The requested evaluation does not exist.");
+  }
+
+  let mechanicalVerdict;
+  if (job.verdictJson) {
+    try {
+      mechanicalVerdict = JSON.parse(job.verdictJson);
+    } catch {
+      throw serviceError(500, "internal_error", "Stored evaluation verdict is invalid.", true);
+    }
+  }
+
+  let evidence;
+  if (job.status === "succeeded") {
+    evidence = await readJsonArtifact(options.env, job.resultArtifactKey);
+    if (!evidence) {
+      throw serviceError(
+        500,
+        "internal_error",
+        "Stored evaluation evidence artifact is missing.",
+        true,
+      );
+    }
+  }
+
+  const response = {
+    schema: "language-tools/evaluation-result@1" as const,
+    evaluationId: job.evaluationId,
+    tenantNamespace: job.tenantNamespace,
+    status: job.status,
+    createdAt: job.createdAt,
+    ...(job.startedAt ? { startedAt: job.startedAt } : {}),
+    ...(job.completedAt ? { completedAt: job.completedAt } : {}),
+    inputDigests: {
+      bundle: job.inputDigest,
+    },
+    ...(job.evidenceRef ? { evidenceRef: job.evidenceRef } : {}),
+    ...(mechanicalVerdict ? { mechanicalVerdict } : {}),
+    ...(job.errorCode
+      ? {
+          error: {
+            code: job.errorCode,
+            message: job.errorMessage ?? "Evaluation failed.",
+            retryable: true,
+          },
+        }
+      : {}),
+    ...(evidence ? { evidence } : {}),
+  };
+  const parsed = evaluationResultResponseSchema.safeParse(response);
+  if (!parsed.success) {
+    throw serviceError(500, "internal_error", "Stored evaluation result is invalid.", true);
+  }
+  return parsed.data;
 }
 
 async function healthDocument(env: Env, ctx: ExecutionContext) {
