@@ -213,6 +213,7 @@ async function callLanguageTool(options: {
       BACKEND_RPC_TIMEOUT_MS,
     );
   } catch {
+    disposeRpcValue(backend);
     throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
       backend: "languagetool",
     });
@@ -265,6 +266,7 @@ async function callLanguageTool(options: {
     }
   } finally {
     disposeRpcValue(proxied);
+    disposeRpcValue(backend);
   }
 }
 

@@ -377,6 +377,7 @@ async function healthDocument(env: Env, ctx: ExecutionContext) {
       }
     } finally {
       disposeRpcValue(probe);
+      disposeRpcValue(backend);
     }
   } catch {
     backendStatus = "degraded";
