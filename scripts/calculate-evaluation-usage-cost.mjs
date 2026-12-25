@@ -91,7 +91,10 @@ const workerByType = Object.fromEntries(
       {
         requests: requiredNumber(sum.requests, `worker ${eventType} requests`),
         cpuTimeUs: requiredNumber(sum.cpuTimeUs, `worker ${eventType} cpuTimeUs`),
-        wallTimeUs: requiredNumber(sum.wallTimeUs, `worker ${eventType} wallTimeUs`),
+        wallTimeUs: requiredNumber(
+          sum.wallTimeUs ?? sum.wallTime,
+          `worker ${eventType} wallTimeUs`,
+        ),
         responseBodySizeBytes: requiredNumber(
           sum.responseBodySize,
           `worker ${eventType} responseBodySize`,
