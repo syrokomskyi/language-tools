@@ -73,6 +73,8 @@ const events = [];
 const failures = [];
 let artifact;
 let rejectedCreate;
+let inlineRejectedCreate;
+let idempotentReplay;
 let artifactEvaluationCreate;
 let initialCreates;
 
@@ -116,6 +118,23 @@ try {
   }
 
   if (initialCreates.every((created) => created.response.status === 202)) {
+    const replayResponse = await postJson("/v1/evaluations", initialCreates[0].request);
+    idempotentReplay = {
+      status: replayResponse.status,
+      body: replayResponse.body,
+    };
+    record("idempotent-replay-result", {
+      status: replayResponse.status,
+      evaluationId: replayResponse.body?.evaluationId,
+      code: replayResponse.body?.error?.code,
+    });
+    if (
+      replayResponse.status !== 200 ||
+      replayResponse.body?.evaluationId !== initialCreates[0].response.body?.evaluationId
+    ) {
+      failures.push("exact idempotent replay under admission pressure did not return HTTP 200");
+    }
+
     const artifactEvaluationRequest = createArtifactRequest("c");
     const rejectionResponse = await postJson("/v1/evaluations", artifactEvaluationRequest);
     rejectedCreate = {
@@ -135,6 +154,26 @@ try {
       failures.push(
         "third inflight evaluation was not rejected as typed tenant admission saturation",
       );
+    }
+
+    const inlineRejectionResponse = await postJson(
+      "/v1/evaluations",
+      createInlineRequest("rejected"),
+    );
+    inlineRejectedCreate = {
+      status: inlineRejectionResponse.status,
+      body: inlineRejectionResponse.body,
+    };
+    record("inline-admission-rejection-result", {
+      status: inlineRejectionResponse.status,
+      code: inlineRejectionResponse.body?.error?.code,
+      details: inlineRejectionResponse.body?.error?.details,
+    });
+    if (
+      inlineRejectionResponse.status !== 429 ||
+      inlineRejectionResponse.body?.error?.code !== "rate_limited"
+    ) {
+      failures.push("rejected inline evaluation did not fail as typed admission saturation");
     }
 
     const initialIds = initialCreates.map((created) => created.response.body);
@@ -204,6 +243,21 @@ const summary = {
         code: rejectedCreate.body?.error?.code,
         retryable: rejectedCreate.body?.error?.retryable,
         details: rejectedCreate.body?.error?.details,
+      }
+    : undefined,
+  inlineAdmissionRejection: inlineRejectedCreate
+    ? {
+        status: inlineRejectedCreate.status,
+        code: inlineRejectedCreate.body?.error?.code,
+        retryable: inlineRejectedCreate.body?.error?.retryable,
+        details: inlineRejectedCreate.body?.error?.details,
+      }
+    : undefined,
+  idempotentReplay: idempotentReplay
+    ? {
+        status: idempotentReplay.status,
+        evaluationId: idempotentReplay.body?.evaluationId,
+        code: idempotentReplay.body?.error?.code,
       }
     : undefined,
   artifactReuseCreate: artifactEvaluationCreate
