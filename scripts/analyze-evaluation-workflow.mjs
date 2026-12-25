@@ -78,7 +78,7 @@ const scheduling = analyzeScheduling(
   workflow.status,
 );
 const baseline = options.baselineAnalysis
-  ? analyzeBaseline(options.baselineAnalysis, execution, inputModel, scheduling)
+  ? analyzeBaseline(options.baselineAnalysis, execution, inputModel, scheduling, analyzeSteps)
   : undefined;
 const container = options.containerApplicationId
   ? analyzeContainerInstances(options.containerApplicationId, execution)
@@ -794,7 +794,7 @@ function analyzeInputModel(path, rows = []) {
   };
 }
 
-function analyzeBaseline(path, execution, inputModel, scheduling) {
+function analyzeBaseline(path, execution, inputModel, scheduling, rows) {
   if (!existsSync(path)) {
     throw new Error(`baseline analysis does not exist: ${path}`);
   }
@@ -871,6 +871,48 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
     actualLanes: scheduling?.lanes,
     actualLanesDirectlyAvailable: scheduling?.metadataDirectlyAvailable,
   });
+  const durationComparisons = rows
+    .map((row) => {
+      const baselineDurationSeconds = baselineDurationByChunk.get(row.chunkIndex);
+      return typeof baselineDurationSeconds === "number" && baselineDurationSeconds > 0
+        ? {
+            chunkIndex: row.chunkIndex,
+            baselineDurationSeconds,
+            durationSeconds: row.durationSeconds,
+            ratio: row.durationSeconds / baselineDurationSeconds,
+          }
+        : undefined;
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.ratio - right.ratio);
+  const durationComparison =
+    durationComparisons.length > 0
+      ? {
+          matchedChunks: durationComparisons.length,
+          baselineWorkSeconds: round(
+            durationComparisons.reduce((sum, row) => sum + row.baselineDurationSeconds, 0),
+          ),
+          measuredWorkSeconds: round(
+            durationComparisons.reduce((sum, row) => sum + row.durationSeconds, 0),
+          ),
+          workWeightedMeanRatio:
+            durationComparisons.reduce((sum, row) => sum + row.durationSeconds, 0) /
+            durationComparisons.reduce((sum, row) => sum + row.baselineDurationSeconds, 0),
+          unweightedRatio: {
+            min: durationComparisons[0].ratio,
+            p50: percentile(
+              durationComparisons.map((row) => row.ratio),
+              0.5,
+            ),
+            p95: percentile(
+              durationComparisons.map((row) => row.ratio),
+              0.95,
+            ),
+            max: durationComparisons[durationComparisons.length - 1].ratio,
+          },
+          note: "Per-index duration ratios compare identical deterministic chunks across two separate cold runs. They include ordering-dependent JVM/backend warm-up, cache-race, and contention effects; they are diagnostic evidence, not isolated causal estimates.",
+        }
+      : undefined;
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
     evaluationId: baseline.target?.evaluationId,
@@ -881,6 +923,7 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
     pairBarrier: baseline.pairBarrier,
     predictedLaneExecution,
     staticAlgorithmComparison,
+    durationComparison,
     totals: baseline.totals,
     comparison: {
       spanSecondsDelta: round(execution.spanSeconds - baselineExecution.spanSeconds),
@@ -889,6 +932,17 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
           ? round(1 - execution.spanSeconds / baselineExecution.spanSeconds, 6)
           : undefined,
       slotUtilizationDelta: round(execution.slotUtilization - baselineExecution.slotUtilization, 6),
+      workSecondsDelta:
+        typeof execution.workSeconds === "number" &&
+        typeof baselineExecution.workSeconds === "number"
+          ? round(execution.workSeconds - baselineExecution.workSeconds)
+          : undefined,
+      workSecondsReductionRatio:
+        typeof execution.workSeconds === "number" &&
+        typeof baselineExecution.workSeconds === "number" &&
+        baselineExecution.workSeconds > 0
+          ? round(1 - execution.workSeconds / baselineExecution.workSeconds, 6)
+          : undefined,
       cacheMissesDelta:
         typeof baselineMisses === "number"
           ? execution.totals.cacheMisses - baselineMisses
