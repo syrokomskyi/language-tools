@@ -475,7 +475,7 @@ async function captureEphemeralArtifacts(evaluationId, needle) {
 
 async function scanCacheArtifacts({ phaseStartedMs, tenantScope, needle }) {
   const tenantDigest = cacheTenantDigest(tenantScope);
-  const prefix = `cache/v1/tenants/${tenantDigest}/segments/`;
+  const prefix = `cache/v1/tenants/${tenantDigest}/`;
   const objects = await store.listObjectsDetailed(prefix);
   const relevant = objects.filter((object) => {
     const modified = Date.parse(object.last_modified ?? "");

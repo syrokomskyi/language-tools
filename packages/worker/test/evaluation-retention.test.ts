@@ -54,7 +54,15 @@ function retentionFixture(retentionRows: RetentionRow[] = []) {
       uploaded: new Date(now.getTime() - CACHE_ARTIFACT_RETENTION_MS - 1),
     },
     {
+      key: "cache/v1/tenants/old/chunks/pack.json",
+      uploaded: new Date(now.getTime() - CACHE_ARTIFACT_RETENTION_MS - 1),
+    },
+    {
       key: "cache/v1/tenants/new/segments/new.json",
+      uploaded: new Date(now.getTime() - CACHE_ARTIFACT_RETENTION_MS + 1),
+    },
+    {
+      key: "cache/v1/tenants/new/chunks/pack.json",
       uploaded: new Date(now.getTime() - CACHE_ARTIFACT_RETENTION_MS + 1),
     },
   ];
@@ -173,7 +181,7 @@ describe("cleanupEvaluationRetention", () => {
       inputBundleArtifactsDeleted: 1,
       chunkResultArtifactsDeleted: 1,
       resultArtifactsDeleted: 1,
-      cacheArtifactsDeleted: 1,
+      cacheArtifactsDeleted: 2,
       jobRowsDeleted: 7,
       inputArtifactRowsDeleted: 7,
     });
@@ -182,7 +190,7 @@ describe("cleanupEvaluationRetention", () => {
       ["input/artifacts/inb_old.encrypted.json"],
       ["results/evaluations/orphaned/chunks/000000.encrypted.json"],
       ["results/evaluations/old.json"],
-      ["cache/v1/tenants/old/segments/old.json"],
+      ["cache/v1/tenants/old/segments/old.json", "cache/v1/tenants/old/chunks/pack.json"],
     ]);
     expect(fixture.sql.some((query) => query.includes("DELETE FROM evaluations"))).toBe(true);
     expect(
