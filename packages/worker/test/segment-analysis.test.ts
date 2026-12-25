@@ -449,6 +449,42 @@ describe("segment-atomic analysis cache", () => {
     expect(objects.get(packKey!)?.text).toBe("{}");
   });
 
+  it("keeps chunk packs tenant isolated even for identical chunk content", async () => {
+    const { env, objects, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const pack = cachePack("7");
+    const items = [input("s1")];
+
+    const first = await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+    const secondTenant = await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fother-tenant",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+
+    expect(first[0].cache.status).toBe("miss");
+    expect(secondTenant[0].cache.status).toBe("miss");
+    expect(upstreamCalls).toHaveLength(2);
+    expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(2);
+    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(2);
+    for (const key of objects.keys()) {
+      expect(key).not.toContain("warpgogol");
+      expect(key).not.toContain("other-tenant");
+    }
+  });
+
   it("rejects a chunk pack copied under another chunk cache key", async () => {
     const { env, objects, policyDigest } = await cacheEnv();
     const { ctx, upstreamCalls } = mockContext();
