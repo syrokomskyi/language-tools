@@ -8,6 +8,7 @@ import {
   RESULT_ARTIFACT_RETENTION_MS,
   CACHE_ARTIFACT_RETENTION_MS,
 } from "../src/lib/evaluation-retention.js";
+import { REQUIRED_EVALUATION_MIGRATIONS } from "../src/lib/evaluation-store.js";
 
 type RetentionRow = {
   artifact_key: string;
@@ -87,7 +88,11 @@ function retentionFixture(retentionRows: RetentionRow[] = []) {
           bind(...values: unknown[]) {
             return {
               run: () => run(values),
-              all: async () => ({ results: retentionRows }),
+              all: async () => ({
+                results: query.includes("FROM d1_migrations")
+                  ? REQUIRED_EVALUATION_MIGRATIONS.map((name) => ({ name }))
+                  : retentionRows,
+              }),
             };
           },
           run: () => run(),

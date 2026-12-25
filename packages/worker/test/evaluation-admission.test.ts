@@ -1,47 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { insertEvaluationJob, type EvaluationJobRecord } from "../src/lib/evaluation-store.js";
-
-type SqliteStatement = {
-  run(...params: unknown[]): { changes: number | bigint };
-  get(...params: unknown[]): unknown;
-  all(...params: unknown[]): unknown[];
-};
-
-type SqliteDatabase = {
-  exec(sql: string): void;
-  prepare(sql: string): SqliteStatement;
-};
-
-function memoryD1(db: SqliteDatabase) {
-  function prepared(query: string, params: unknown[]) {
-    return {
-      async run() {
-        const result = db.prepare(query).run(...params);
-        return { meta: { changes: Number(result.changes) } };
-      },
-      async first() {
-        return db.prepare(query).get(...params);
-      },
-      async all() {
-        return { results: db.prepare(query).all(...params) };
-      },
-    };
-  }
-
-  return {
-    prepare(query: string) {
-      return {
-        bind(...params: unknown[]) {
-          return prepared(query, params);
-        },
-        run: () => prepared(query, []).run(),
-        first: () => prepared(query, []).first(),
-        all: () => prepared(query, []).all(),
-      };
-    },
-  };
-}
+import {
+  applyEvaluationMigrationFixture,
+  memoryD1,
+  type SqliteMigrationDatabase,
+} from "./evaluation-migration-utils.js";
 
 function job(options: {
   evaluationId: string;
@@ -67,8 +31,10 @@ function job(options: {
 
 describe("evaluation admission insert", () => {
   it("atomically enforces per-tenant and global inflight evaluation caps", async () => {
-    const db = new DatabaseSync(":memory:") as unknown as SqliteDatabase;
+    const db = new DatabaseSync(":memory:") as unknown as SqliteMigrationDatabase;
     const env = { EVALUATION_DB: memoryD1(db) } as unknown as Env;
+
+    applyEvaluationMigrationFixture(db);
 
     await expect(
       insertEvaluationJob(env, job({ evaluationId: "eval_a1", tenantScope: "token\u001fa" })),

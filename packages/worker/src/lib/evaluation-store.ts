@@ -126,87 +126,46 @@ type EvaluationRow = {
   workflow_instance_id: string;
 };
 
-let evaluationSchemaReady: Promise<void> | undefined;
+export const REQUIRED_EVALUATION_MIGRATIONS = ["0001_initial_evaluation_schema.sql"] as const;
+
+const evaluationSchemaReadyByDatabase = new WeakMap<object, Promise<void>>();
 
 export function ensureEvaluationSchema(env: Env): Promise<void> {
-  evaluationSchemaReady ??= createEvaluationSchema(env).catch((error) => {
-    evaluationSchemaReady = undefined;
-    throw error;
-  });
-  return evaluationSchemaReady;
+  const database = env.EVALUATION_DB as object;
+  let ready = evaluationSchemaReadyByDatabase.get(database);
+  if (!ready) {
+    ready = assertEvaluationSchemaMigrated(env).catch((error) => {
+      evaluationSchemaReadyByDatabase.delete(database);
+      throw error;
+    });
+    evaluationSchemaReadyByDatabase.set(database, ready);
+  }
+  return ready;
 }
 
-async function createEvaluationSchema(env: Env): Promise<void> {
-  await env.EVALUATION_DB.prepare(
-    `CREATE TABLE IF NOT EXISTS evaluations (
-      evaluation_id TEXT PRIMARY KEY,
-      tenant_scope TEXT NOT NULL,
-      tenant_namespace TEXT NOT NULL,
-      status TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      started_at TEXT,
-      completed_at TEXT,
-      detail_level TEXT NOT NULL,
-      input_digest TEXT NOT NULL,
-      request_digest TEXT,
-      idempotency_key TEXT,
-      input_artifact_key TEXT NOT NULL,
-      result_artifact_key TEXT NOT NULL,
-      evidence_ref TEXT,
-      verdict_json TEXT,
-      error_code TEXT,
-      error_message TEXT,
-      input_bytes INTEGER NOT NULL,
-      segment_count INTEGER NOT NULL,
-      document_count INTEGER NOT NULL,
-      workflow_instance_id TEXT NOT NULL
-    )`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE UNIQUE INDEX IF NOT EXISTS evaluations_tenant_idempotency
-       ON evaluations (tenant_scope, idempotency_key)
-       WHERE idempotency_key IS NOT NULL`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE INDEX IF NOT EXISTS evaluations_tenant_created
-       ON evaluations (tenant_scope, created_at)`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE INDEX IF NOT EXISTS evaluations_status_tenant
-       ON evaluations (status, tenant_scope)`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE TABLE IF NOT EXISTS evaluation_input_artifacts (
-      artifact_id TEXT PRIMARY KEY,
-      tenant_scope TEXT NOT NULL,
-      tenant_namespace TEXT NOT NULL,
-      status TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      deleted_at TEXT,
-      bundle_digest TEXT NOT NULL,
-      corpus_digest TEXT NOT NULL,
-      policy_digest TEXT NOT NULL,
-      baseline_digest TEXT NOT NULL,
-      request_digest TEXT,
-      idempotency_key TEXT,
-      artifact_key TEXT NOT NULL,
-      input_bytes INTEGER NOT NULL,
-      segment_count INTEGER NOT NULL,
-      document_count INTEGER NOT NULL,
-      char_count INTEGER NOT NULL,
-      consumed_evaluation_id TEXT
-    )`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE UNIQUE INDEX IF NOT EXISTS evaluation_input_artifacts_tenant_idempotency
-       ON evaluation_input_artifacts (tenant_scope, idempotency_key)
-       WHERE idempotency_key IS NOT NULL`,
-  ).run();
-  await env.EVALUATION_DB.prepare(
-    `CREATE INDEX IF NOT EXISTS evaluation_input_artifacts_tenant_created
-       ON evaluation_input_artifacts (tenant_scope, created_at)`,
-  ).run();
+async function assertEvaluationSchemaMigrated(env: Env): Promise<void> {
+  const placeholders = REQUIRED_EVALUATION_MIGRATIONS.map(() => "?").join(", ");
+  let rows: { results: { name: string }[] };
+  try {
+    rows = await env.EVALUATION_DB.prepare(
+      `SELECT name FROM d1_migrations WHERE name IN (${placeholders})`,
+    )
+      .bind(...REQUIRED_EVALUATION_MIGRATIONS)
+      .all<{ name: string }>();
+  } catch (cause) {
+    throw new Error(
+      "Evaluation D1 database is not migrated. Apply the versioned D1 migrations before using the evaluation store.",
+      { cause },
+    );
+  }
+
+  const applied = new Set(rows.results.map((row) => row.name));
+  const missing = REQUIRED_EVALUATION_MIGRATIONS.filter((name) => !applied.has(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `Evaluation D1 database is missing required migration(s): ${missing.join(", ")}. Apply the versioned D1 migrations before using the evaluation store.`,
+    );
+  }
 }
 
 export async function insertEvaluationJob(
