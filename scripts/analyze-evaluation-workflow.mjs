@@ -61,7 +61,7 @@ for (const step of analyzeSteps) {
 
 const schedulingParallelism = workflow.output?.scheduling?.parallelism ?? 2;
 const execution = analyzeExecution(analyzeSteps, schedulingParallelism);
-const inputModel = options.input ? analyzeInputModel(options.input) : undefined;
+const inputModel = options.input ? analyzeInputModel(options.input, analyzeSteps) : undefined;
 const scheduling = analyzeScheduling(workflow.output?.scheduling, analyzeSteps, execution);
 const baseline = options.baselineAnalysis
   ? analyzeBaseline(options.baselineAnalysis, execution, inputModel, scheduling)
@@ -426,7 +426,7 @@ function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
   };
 }
 
-function analyzeInputModel(path) {
+function analyzeInputModel(path, rows = []) {
   const bytes = readFileSync(path);
   const request = JSON.parse(bytes.toString("utf8"));
   const bundle = request.inputBundle;
@@ -510,6 +510,46 @@ function analyzeInputModel(path) {
       samePairExtraChars += first.chars;
     }
   }
+  const intervalByChunk = new Map(rows.map((row) => [row.chunkIndex, row]));
+  const overlaps = (leftIndex, rightIndex) => {
+    const left = intervalByChunk.get(leftIndex);
+    const right = intervalByChunk.get(rightIndex);
+    if (!left || !right) {
+      return false;
+    }
+    return left.startMs < right.endMs && right.startMs < left.endMs;
+  };
+  const overlapStats = (firstSelector) => {
+    let extraKeys = 0;
+    let extraChars = 0;
+    for (const [key, chunkSet] of chunksByKey) {
+      const chunkIndexes = [...chunkSet];
+      if (chunkIndexes.length < 2) {
+        continue;
+      }
+      const first = firstSelector(chunkIndexes);
+      if (chunkIndexes.some((chunkIndex) => chunkIndex !== first && overlaps(first, chunkIndex))) {
+        extraKeys += 1;
+        extraChars += firstByKey.get(key)?.chars ?? 0;
+      }
+    }
+    return {
+      extraKeys,
+      extraChars,
+      expectedColdCacheMisses: firstByKey.size + extraKeys,
+    };
+  };
+  const inputOrderFirstOverlap = overlapStats((chunkIndexes) => Math.min(...chunkIndexes));
+  const executionOrderFirstOverlap = overlapStats(
+    (chunkIndexes) =>
+      [...chunkIndexes].sort((left, right) => {
+        const leftStart = intervalByChunk.get(left)?.startMs ?? Number.POSITIVE_INFINITY;
+        const rightStart = intervalByChunk.get(right)?.startMs ?? Number.POSITIVE_INFINITY;
+        return leftStart - rightStart || left - right;
+      })[0],
+  );
+  const actualCacheMisses = rows.reduce((sum, row) => sum + (row.cacheMisses ?? 0), 0);
+
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
     tenantNamespace: bundle.tenantNamespace,
@@ -526,6 +566,15 @@ function analyzeInputModel(path) {
     distinctAnalyzedKeyChunkLookups: distinctLookupsByChunk.reduce((sum, count) => sum + count, 0),
     repeatedKeyCount: [...occurrencesByKey.values()].filter((count) => count > 1).length,
     multiChunkKeyCount: [...chunksByKey.values()].filter((entries) => entries.size > 1).length,
+    concurrentOverlapModel: {
+      inputOrderFirst: inputOrderFirstOverlap,
+      executionOrderFirst: executionOrderFirstOverlap,
+      actualCacheMisses,
+      actualMissOverhead: actualCacheMisses - firstByKey.size,
+      executionExpectedMinusActual:
+        executionOrderFirstOverlap.expectedColdCacheMisses - actualCacheMisses,
+      note: "Boolean chunk-overlap cache-race model. It uses exact key membership and measured chunk intervals but not intra-chunk key timing, so it is explanatory evidence rather than a correctness contract.",
+    },
     chunkStatsNote:
       "per-chunk first-use counts are input-order diagnostics; after lane reordering only the aggregate firstUniqueKeys count is an execution-independent cold-cache lower bound",
     chunkStats: distinctLookupsByChunk.map((distinctKeys, chunkIndex) => ({
@@ -607,6 +656,46 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
         note: "Static replay of fixed-wave baseline chunk durations across the new deterministic LPT lane assignment; this is a prediction input, not measured proof.",
       }
     : undefined;
+  const intervalByChunk = new Map(rows.map((row) => [row.chunkIndex, row]));
+  const overlaps = (leftIndex, rightIndex) => {
+    const left = intervalByChunk.get(leftIndex);
+    const right = intervalByChunk.get(rightIndex);
+    if (!left || !right) {
+      return false;
+    }
+    return left.startMs < right.endMs && right.startMs < left.endMs;
+  };
+  const overlapStats = (firstSelector) => {
+    let extraKeys = 0;
+    let extraChars = 0;
+    for (const [key, chunkSet] of chunksByKey) {
+      const chunkIndexes = [...chunkSet];
+      if (chunkIndexes.length < 2) {
+        continue;
+      }
+      const first = firstSelector(chunkIndexes);
+      if (chunkIndexes.some((chunkIndex) => chunkIndex !== first && overlaps(first, chunkIndex))) {
+        extraKeys += 1;
+        extraChars += firstByKey.get(key)?.chars ?? 0;
+      }
+    }
+    return {
+      extraKeys,
+      extraChars,
+      expectedColdCacheMisses: firstByKey.size + extraKeys,
+    };
+  };
+  const inputOrderFirstOverlap = overlapStats((chunkIndexes) => Math.min(...chunkIndexes));
+  const executionOrderFirstOverlap = overlapStats(
+    (chunkIndexes) =>
+      [...chunkIndexes].sort((left, right) => {
+        const leftStart = intervalByChunk.get(left)?.startMs ?? Number.POSITIVE_INFINITY;
+        const rightStart = intervalByChunk.get(right)?.startMs ?? Number.POSITIVE_INFINITY;
+        return leftStart - rightStart || left - right;
+      })[0],
+  );
+  const actualCacheMisses = rows.reduce((sum, row) => sum + (row.cacheMisses ?? 0), 0);
+
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
     evaluationId: baseline.target?.evaluationId,
