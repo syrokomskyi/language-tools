@@ -579,6 +579,8 @@ function analyzeInputModel(path, rows = []) {
       "per-chunk first-use counts are input-order diagnostics; after lane reordering only the aggregate firstUniqueKeys count is an execution-independent cold-cache lower bound",
     chunkStats: distinctLookupsByChunk.map((distinctKeys, chunkIndex) => ({
       chunkIndex,
+      segmentCount: chunks[chunkIndex].length,
+      charCount: chunks[chunkIndex].reduce((sum, item) => sum + item.segment.text.length, 0),
       distinctKeys,
       firstUniqueKeys: firstUniqueByChunk[chunkIndex].keys,
       firstUniqueChars: firstUniqueByChunk[chunkIndex].chars,
@@ -656,46 +658,12 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
         note: "Static replay of fixed-wave baseline chunk durations across the new deterministic LPT lane assignment; this is a prediction input, not measured proof.",
       }
     : undefined;
-  const intervalByChunk = new Map(rows.map((row) => [row.chunkIndex, row]));
-  const overlaps = (leftIndex, rightIndex) => {
-    const left = intervalByChunk.get(leftIndex);
-    const right = intervalByChunk.get(rightIndex);
-    if (!left || !right) {
-      return false;
-    }
-    return left.startMs < right.endMs && right.startMs < left.endMs;
-  };
-  const overlapStats = (firstSelector) => {
-    let extraKeys = 0;
-    let extraChars = 0;
-    for (const [key, chunkSet] of chunksByKey) {
-      const chunkIndexes = [...chunkSet];
-      if (chunkIndexes.length < 2) {
-        continue;
-      }
-      const first = firstSelector(chunkIndexes);
-      if (chunkIndexes.some((chunkIndex) => chunkIndex !== first && overlaps(first, chunkIndex))) {
-        extraKeys += 1;
-        extraChars += firstByKey.get(key)?.chars ?? 0;
-      }
-    }
-    return {
-      extraKeys,
-      extraChars,
-      expectedColdCacheMisses: firstByKey.size + extraKeys,
-    };
-  };
-  const inputOrderFirstOverlap = overlapStats((chunkIndexes) => Math.min(...chunkIndexes));
-  const executionOrderFirstOverlap = overlapStats(
-    (chunkIndexes) =>
-      [...chunkIndexes].sort((left, right) => {
-        const leftStart = intervalByChunk.get(left)?.startMs ?? Number.POSITIVE_INFINITY;
-        const rightStart = intervalByChunk.get(right)?.startMs ?? Number.POSITIVE_INFINITY;
-        return leftStart - rightStart || left - right;
-      })[0],
-  );
-  const actualCacheMisses = rows.reduce((sum, row) => sum + (row.cacheMisses ?? 0), 0);
-
+  const staticAlgorithmComparison = compareStaticSchedulingAlgorithms({
+    chunkStats: inputModel?.chunkStats,
+    baselineDurationByChunk,
+    baselineSpanSeconds: baselineExecution.spanSeconds,
+    actualLanes: scheduling?.lanes,
+  });
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
     evaluationId: baseline.target?.evaluationId,
@@ -705,6 +673,7 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
     measuredExecution,
     pairBarrier: baseline.pairBarrier,
     predictedLaneExecution,
+    staticAlgorithmComparison,
     totals: baseline.totals,
     comparison: {
       spanSecondsDelta: round(execution.spanSeconds - baselineExecution.spanSeconds),
@@ -724,6 +693,116 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
           : execution.totals.cacheMisses - inputModel.firstUniqueKeys,
     },
   };
+}
+
+function compareStaticSchedulingAlgorithms({
+  chunkStats,
+  baselineDurationByChunk,
+  baselineSpanSeconds,
+  actualLanes,
+}) {
+  if (!Array.isArray(chunkStats) || chunkStats.length === 0) {
+    return undefined;
+  }
+  const chunks = chunkStats
+    .map((chunk) => ({
+      index: chunk.chunkIndex,
+      segmentCount: chunk.segmentCount,
+      charCount: chunk.charCount,
+      baselineDurationSeconds: baselineDurationByChunk.get(chunk.chunkIndex),
+    }))
+    .sort((left, right) => left.index - right.index);
+  if (
+    chunks.some(
+      (chunk) =>
+        typeof chunk.baselineDurationSeconds !== "number" ||
+        typeof chunk.charCount !== "number" ||
+        typeof chunk.segmentCount !== "number",
+    )
+  ) {
+    return undefined;
+  }
+
+  const simulate = (lanes) => {
+    const laneWorkSeconds = lanes.map((lane) =>
+      round(lane.reduce((sum, chunkIndex) => sum + baselineDurationByChunk.get(chunkIndex), 0)),
+    );
+    const makespanSeconds = Math.max(...laneWorkSeconds);
+    const workSeconds = laneWorkSeconds.reduce((sum, work) => sum + work, 0);
+    return {
+      lanes: lanes.map((chunkIndexes, laneIndex) => ({
+        laneIndex,
+        chunks: chunkIndexes.length,
+        firstChunkIndexes: chunkIndexes.slice(0, 8),
+        baselineWorkSeconds: laneWorkSeconds[laneIndex],
+      })),
+      makespanSeconds: round(makespanSeconds),
+      slotUtilization: round(workSeconds / (makespanSeconds * 2), 6),
+      spanReductionRatio:
+        baselineSpanSeconds > 0 ? round(1 - makespanSeconds / baselineSpanSeconds, 6) : undefined,
+    };
+  };
+  const greedyLanes = (orderedChunks, cost) => {
+    const lanes = [[], []];
+    const loads = [0, 0];
+    for (const chunk of orderedChunks) {
+      const laneIndex = loads[1] < loads[0] ? 1 : 0;
+      lanes[laneIndex].push(chunk.index);
+      loads[laneIndex] += cost(chunk);
+    }
+    return lanes;
+  };
+
+  const roundRobin = [[], []];
+  for (const chunk of chunks) {
+    roundRobin[chunk.index % 2].push(chunk.index);
+  }
+  const inputOrderGreedyChars = greedyLanes(chunks, (chunk) => chunk.charCount);
+  const greedyCharLpt = greedyLanes(
+    [...chunks].sort(
+      (left, right) =>
+        right.charCount - left.charCount ||
+        right.segmentCount - left.segmentCount ||
+        left.index - right.index,
+    ),
+    (chunk) => chunk.charCount,
+  );
+  const oracleDurationLpt = greedyLanes(
+    [...chunks].sort(
+      (left, right) =>
+        right.baselineDurationSeconds - left.baselineDurationSeconds || left.index - right.index,
+    ),
+    (chunk) => chunk.baselineDurationSeconds,
+  );
+  const variants = {
+    roundRobinInputOrder: simulate(roundRobin),
+    inputOrderGreedyChars: simulate(inputOrderGreedyChars),
+    greedyCharLpt: simulate(greedyCharLpt),
+    oracleDurationLpt: simulate(oracleDurationLpt),
+  };
+  return {
+    variants,
+    currentAssignmentMatchesGreedyCharLpt: laneAssignmentsEqual(
+      actualLanes?.map((lane) => lane.chunkIndexes ?? []),
+      greedyCharLpt,
+    ),
+    note: "Static what-if replay uses archived fixed-wave chunk durations for every ordering. It excludes order-dependent cold-start/cache effects, so it explains algorithm choice but is not measured proof. oracleDurationLpt uses perfect duration information unavailable to the production scheduler and is a reference point, not an implementable algorithm.",
+  };
+}
+
+function laneAssignmentsEqual(left, right) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    left.every(
+      (lane, laneIndex) =>
+        Array.isArray(lane) &&
+        Array.isArray(right[laneIndex]) &&
+        lane.length === right[laneIndex].length &&
+        lane.every((chunkIndex, position) => chunkIndex === right[laneIndex][position]),
+    )
+  );
 }
 
 function publicWorkflowOutput(output) {
