@@ -449,6 +449,46 @@ describe("segment-atomic analysis cache", () => {
     expect(objects.get(packKey!)?.text).toBe("{}");
   });
 
+  it("rejects ciphertext-tampered chunk packs without trusting or overwriting them", async () => {
+    const { env, objects, operations, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const pack = cachePack("8");
+    const first = await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+    const packKey = [...objects.keys()].find((key) => key.includes("/chunks/"));
+    expect(packKey).toBeDefined();
+    const originalText = objects.get(packKey!)!.text;
+    const artifact = JSON.parse(originalText);
+    artifact.analysis.encryptedFindings.ciphertext =
+      artifact.analysis.encryptedFindings.ciphertext.replace(/.$/, "A");
+    objects.set(packKey!, { text: JSON.stringify(artifact) });
+
+    operations.length = 0;
+    const second = await analyzeSegmentBatch({
+      items: [input("s2")],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(second[0].cache.status).toBe("hit");
+    expect(second[0].cache.artifactId).toBe(first[0].cache.artifactId);
+    expect(segmentObjectOperations(operations).some((entry) => entry.type === "get")).toBe(true);
+    expect(objects.get(packKey!)?.text).not.toBe(originalText);
+    expect(objects.get(packKey!)?.text).toBe(JSON.stringify(artifact));
+  });
+
   it("keeps chunk packs tenant isolated even for identical chunk content", async () => {
     const { env, objects, policyDigest } = await cacheEnv();
     const { ctx, upstreamCalls } = mockContext();
