@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 const options = parseArgs(process.argv.slice(2));
 if (!options.corpus || !options.output || !options.bundleRevision) {
   console.error(
-    "Usage: node scripts/build-werkstatt-evaluation-input.mjs --corpus <text-corpus.json> --output <create-request.json> --bundle-revision <revision> [--created-at <iso>] [--detail-level minimal|standard|diagnostic] [--idempotency-key <key>] [--coverage-expires-at <iso>]",
+    "Usage: node scripts/build-werkstatt-evaluation-input.mjs --corpus <text-corpus.json> --output <create-request.json> --bundle-revision <revision> [--created-at <iso>] [--detail-level minimal|standard|diagnostic] [--idempotency-key <key>] [--coverage-expires-at <iso>] [--tenant-namespace <namespace>]",
   );
   process.exit(2);
 }
@@ -17,10 +17,13 @@ if (!["minimal", "standard", "diagnostic"].includes(options.detailLevel ?? "diag
 if (options.idempotencyKey && options.idempotencyKey.length > 128) {
   throw new Error("--idempotency-key exceeds 128 characters");
 }
-
 const corpus = JSON.parse(readFileSync(options.corpus, "utf8"));
 if (corpus.schema !== "werkstatt/text-corpus@1" || !Array.isArray(corpus.pages)) {
   throw new Error("input is not a werkstatt/text-corpus@1 artifact");
+}
+const tenantNamespace = options.tenantNamespace ?? corpus.systemId ?? "warpgogol";
+if (!/^[a-z0-9][a-z0-9._-]*$/.test(tenantNamespace) || tenantNamespace.length > 128) {
+  throw new Error("--tenant-namespace must be a lowercase opaque tenant id");
 }
 
 const documents = corpus.pages.map((page, pageIndex) => {
@@ -73,12 +76,12 @@ const coverage = languages.map((lang) =>
 
 const request = {
   schema: "language-tools/evaluation-create@1",
-  tenantNamespace: corpus.systemId,
+  tenantNamespace,
   detailLevel: options.detailLevel ?? "diagnostic",
   inputBundle: {
     schema: "language-tools/input-bundle@1",
     bundleRevision: options.bundleRevision,
-    tenantNamespace: corpus.systemId,
+    tenantNamespace,
     createdAt: options.createdAt ?? new Date().toISOString(),
     corpus: {
       schema: corpus.schema,
