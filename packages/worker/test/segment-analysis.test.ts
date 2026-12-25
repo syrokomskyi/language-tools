@@ -9,8 +9,10 @@ type StoredObject = {
 
 function memoryArtifacts() {
   const objects = new Map<string, StoredObject>();
+  const operations: Array<{ type: "get" | "put"; key: string }> = [];
   const bucket = {
     async get(key: string) {
+      operations.push({ type: "get", key });
       const object = objects.get(key);
       if (!object) {
         return null;
@@ -27,6 +29,7 @@ function memoryArtifacts() {
       value: Uint8Array,
       options?: { onlyIf?: { etagDoesNotMatch?: string } },
     ) {
+      operations.push({ type: "put", key });
       if (options?.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) {
         return null;
       }
@@ -39,7 +42,7 @@ function memoryArtifacts() {
       }
     },
   };
-  return { objects, bucket };
+  return { objects, operations, bucket };
 }
 
 function mockContext() {
@@ -92,12 +95,23 @@ function input(segmentId: string, text = "das ist ein Test.") {
 }
 
 async function cacheEnv() {
-  const { objects, bucket } = memoryArtifacts();
+  const { objects, operations, bucket } = memoryArtifacts();
   const env = {
     EVALUATION_ARTIFACTS: bucket,
     LANGUAGE_TOOLS_CACHE_KEY: cacheKey,
   } as unknown as Env;
-  return { env, objects, bucket, policyDigest: await syncCachePolicyDigest() };
+  return { env, objects, operations, bucket, policyDigest: await syncCachePolicyDigest() };
+}
+
+function cachePack(seed: string) {
+  return {
+    chunkSchema: "language-tools/evaluation-input-chunk@1",
+    chunkDigest: seed.repeat(64),
+  };
+}
+
+function segmentObjectOperations(operations: Array<{ type: "get" | "put"; key: string }>) {
+  return operations.filter((entry) => entry.key.includes("/segments/"));
 }
 
 describe("segment-atomic analysis cache", () => {
@@ -301,6 +315,183 @@ describe("segment-atomic analysis cache", () => {
     });
     expect(tampered[0].cache.invalidArtifact).toBe(true);
     expect(upstreamCalls).toHaveLength(4);
+  });
+  it("serves an unchanged evaluation chunk from one immutable pack artifact", async () => {
+    const { env, objects, operations, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const pack = cachePack("a");
+    const items = [input("s1"), input("s2")];
+
+    const first = await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 2,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(first.map((entry) => entry.cache.status)).toEqual(["miss", "hit"]);
+    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(1);
+    expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(1);
+    for (const [key, object] of objects) {
+      expect(key).not.toContain("warpgogol");
+      expect(key).not.toContain("das ist ein Test");
+      expect(object.text).not.toContain("das ist ein Test");
+      expect(object.text).not.toContain('\"matchedText\"');
+    }
+
+    operations.length = 0;
+    const second = await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 2,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(second.map((entry) => entry.cache.status)).toEqual(["hit", "hit"]);
+    const packKey = [...objects.keys()].find((key) => key.includes("/chunks/"));
+    expect(packKey).toBeDefined();
+    const packDigest = /\/chunks\/([a-f0-9]{64})\.json$/.exec(packKey ?? "")?.[1];
+    expect(packDigest).toBeDefined();
+    expect(second[0].cache.artifactId).toBe(`sha256:${packDigest}`);
+    expect(second[1].cache.artifactId).toBe(`sha256:${packDigest}`);
+    expect(operations).toEqual([{ type: "get", key: packKey }]);
+    expect(segmentObjectOperations(operations)).toEqual([]);
+  });
+
+  it("falls back to segment artifacts for changed chunks and packs the new shape", async () => {
+    const { env, objects, operations, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const textA = "das ist ein Test.";
+    const textB = "das ist ein zweiter Test.";
+
+    await analyzeSegmentBatch({
+      items: [input("s1", textA)],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 2,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("b"),
+    });
+    expect(upstreamCalls.map((entry) => entry.text)).toEqual([textA]);
+
+    await analyzeSegmentBatch({
+      items: [input("s2", textA), input("s3", textB)],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 2,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("c"),
+    });
+    expect(upstreamCalls.map((entry) => entry.text)).toEqual([textA, textB]);
+    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(2);
+    expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(2);
+
+    operations.length = 0;
+    const third = await analyzeSegmentBatch({
+      items: [input("s4", textA), input("s5", textB)],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 2,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("c"),
+    });
+
+    expect(upstreamCalls).toHaveLength(2);
+    expect(third.map((entry) => entry.cache.status)).toEqual(["hit", "hit"]);
+    expect(segmentObjectOperations(operations)).toEqual([]);
+    expect(operations.filter((entry) => entry.type === "get")).toHaveLength(1);
+    expect(operations.some((entry) => entry.key.includes("/chunks/"))).toBe(true);
+  });
+
+  it("does not trust or overwrite an invalid chunk pack artifact", async () => {
+    const { env, objects, operations, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const pack = cachePack("d");
+    const first = await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+    const packKey = [...objects.keys()].find((key) => key.includes("/chunks/"));
+    expect(packKey).toBeDefined();
+    objects.set(packKey!, { text: "{}" });
+
+    operations.length = 0;
+    const second = await analyzeSegmentBatch({
+      items: [input("s2")],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: pack,
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(second[0].cache.status).toBe("hit");
+    expect(second[0].cache.artifactId).toBe(first[0].cache.artifactId);
+    expect(segmentObjectOperations(operations).some((entry) => entry.type === "get")).toBe(true);
+    expect(objects.get(packKey!)?.text).toBe("{}");
+  });
+
+  it("rejects a chunk pack copied under another chunk cache key", async () => {
+    const { env, objects, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const items = [input("s1")];
+    await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("e"),
+    });
+    await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("f"),
+    });
+    expect(upstreamCalls).toHaveLength(1);
+    const chunkKeys = [...objects.keys()].filter((key) => key.includes("/chunks/"));
+    expect(chunkKeys).toHaveLength(2);
+    const [sourceKey, targetKey] = chunkKeys;
+    objects.set(targetKey, { text: objects.get(sourceKey)!.text });
+
+    const copied = await analyzeSegmentBatch({
+      items,
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+      cachePack: cachePack("f"),
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(copied[0].cache.status).toBe("hit");
+    expect(copied[0].cache.artifactId).not.toBe(
+      `sha256:${/\/chunks\/([a-f0-9]{64})\.json$/.exec(targetKey)?.[1]}`,
+    );
   });
 });
 

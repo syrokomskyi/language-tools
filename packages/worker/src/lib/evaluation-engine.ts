@@ -275,6 +275,7 @@ export async function analyzeEvaluationChunk(options: {
     }
   }
 
+  const chunkDigest = await sha256Hex(canonicalJson(options.chunk));
   const analyzed = await analyzeSegmentBatch({
     items: analyzable.map((item) => ({
       documentId: item.document.documentId,
@@ -287,6 +288,10 @@ export async function analyzeEvaluationChunk(options: {
     concurrency: EVALUATION_ANALYSIS_CONCURRENCY,
     cacheConcurrency: EVALUATION_CACHE_LOOKUP_CONCURRENCY,
     backendSaturation: "retry",
+    cachePack: {
+      chunkSchema: options.chunk.schema,
+      chunkDigest,
+    },
     ...(options.env
       ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
       : {}),

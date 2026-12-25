@@ -38,6 +38,11 @@ const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
 const CACHE_KEY_SCHEMA = "language-tools/segment-cache-key@1";
 const CACHE_PAYLOAD_SCHEMA = "language-tools/segment-analysis-cache-findings@1";
 const CACHE_AAD_SCHEMA = "language-tools/segment-analysis-cache-aad@1";
+const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@1";
+const CHUNK_CACHE_KEY_SCHEMA = "language-tools/chunk-cache-key@1";
+const CHUNK_CACHE_PAYLOAD_SCHEMA = "language-tools/chunk-analysis-cache-findings@1";
+const CHUNK_CACHE_AAD_SCHEMA = "language-tools/chunk-analysis-cache-aad@1";
+const CHUNK_CACHE_CONTENT_FORM = "evaluation-input-chunk-canonical-json-1";
 const CACHE_ENCRYPTION_KEY_INFO = "language-tools/cache-encryption-key@1";
 const NORMALIZED_TEXT_FORM = "unicode-identity-1";
 
@@ -79,6 +84,29 @@ type SegmentCacheDescriptor = {
     segmentKind: string | null;
     normalizedTextForm: typeof NORMALIZED_TEXT_FORM;
     normalizedTextDigest: string;
+  };
+  objectKey: string;
+  tenantDigest: string;
+};
+
+export type SegmentCachePackInput = {
+  chunkSchema: string;
+  chunkDigest: string;
+};
+
+type ChunkCacheDescriptor = {
+  artifactId: string;
+  cacheKeyDigest: string;
+  keyInputs: {
+    schema: typeof CHUNK_CACHE_KEY_SCHEMA;
+    tenantDigest: string;
+    contractVersion: string;
+    capabilityRevision: string;
+    profile: "proofread";
+    policyDigest: string;
+    chunkSchema: string;
+    chunkContentForm: typeof CHUNK_CACHE_CONTENT_FORM;
+    chunkContentDigest: string;
   };
   objectKey: string;
   tenantDigest: string;
@@ -137,6 +165,39 @@ const cacheArtifactSchema = z.strictObject({
   }),
 });
 
+const chunkCachePayloadSchema = z.strictObject({
+  schema: z.literal(CHUNK_CACHE_PAYLOAD_SCHEMA),
+  entries: z
+    .array(
+      z.strictObject({
+        cacheKeyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        findings: z.array(cachedFindingSchema),
+      }),
+    )
+    .max(128),
+});
+
+const chunkCacheArtifactSchema = z.strictObject({
+  schema: z.literal(CHUNK_CACHE_ARTIFACT_SCHEMA),
+  cacheKeyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  keyInputs: z.strictObject({
+    schema: z.literal(CHUNK_CACHE_KEY_SCHEMA),
+    tenantDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    contractVersion: z.string().min(1),
+    capabilityRevision: z.string().min(1),
+    profile: z.literal("proofread"),
+    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    chunkSchema: z.string().min(1).max(256),
+    chunkContentForm: z.literal(CHUNK_CACHE_CONTENT_FORM),
+    chunkContentDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  analysis: z.strictObject({
+    backend: z.literal("languagetool"),
+    serverVersion: z.literal(LANGUAGETOOL_SERVER_VERSION),
+    encryptedFindings: encryptedPayloadSchema,
+  }),
+});
+
 export async function analyzeSegmentBatch(options: {
   items: SegmentAnalysisInput[];
   tenantScope: string;
@@ -146,6 +207,7 @@ export async function analyzeSegmentBatch(options: {
   backendSaturation?: "fail-fast" | "retry";
   env?: Env;
   cachePolicyDigest?: string;
+  cachePack?: SegmentCachePackInput;
 }): Promise<SegmentAnalysisOutput[]> {
   const backendSaturation = options.backendSaturation ?? "fail-fast";
   const outputs = new Array<SegmentAnalysisOutput | undefined>(options.items.length);
@@ -215,8 +277,54 @@ export async function analyzeSegmentBatch(options: {
     }
   >();
   const groupValues = [...groups.values()];
+  const segmentTextByDigest = new Map(
+    groupValues.map((group) => [
+      group.descriptor.cacheKeyDigest,
+      options.items[group.indexes[0]].segment.text,
+    ]),
+  );
+  let chunkPackDescriptor: ChunkCacheDescriptor | undefined;
+  let chunkPackLookup:
+    | {
+        status: "missing" | "invalid" | "error";
+        started: number;
+      }
+    | undefined;
+  if (options.cachePack) {
+    chunkPackDescriptor = await describeChunkCacheKey({
+      input: options.cachePack,
+      tenantScope: options.tenantScope,
+      keyBytes: cache.keyBytes,
+      policyDigest: cache.policyDigest,
+    });
+    const started = performance.now();
+    const packRead = await readValidChunkCacheArtifact({
+      env: options.env as Env,
+      descriptor: chunkPackDescriptor,
+      encryptionKeyBytes: cache.encryptionKeyBytes,
+      segmentTextByDigest,
+    });
+    if (packRead.status === "hit") {
+      for (const [cacheKeyDigest, findings] of packRead.entries) {
+        resolutions.set(cacheKeyDigest, {
+          canonicalFindings: findings,
+          cache: { status: "hit", artifactId: chunkPackDescriptor.artifactId },
+          backendMs: 0,
+          totalMs: performance.now() - started,
+        });
+      }
+    } else {
+      chunkPackLookup = {
+        status: packRead.status,
+        started,
+      };
+    }
+  }
+  const segmentLookupGroups = groupValues.filter(
+    (group) => !resolutions.has(group.descriptor.cacheKeyDigest),
+  );
   await mapWithConcurrency(
-    groupValues,
+    segmentLookupGroups,
     Math.max(1, options.cacheConcurrency ?? options.concurrency),
     async (group) => {
       const first = options.items[group.indexes[0]];
@@ -279,6 +387,24 @@ export async function analyzeSegmentBatch(options: {
       totalMs: performance.now() - lookup.started,
     });
   });
+
+  if (chunkPackDescriptor && chunkPackLookup) {
+    const entries = new Map<string, CanonicalFinding[]>();
+    for (const group of groupValues) {
+      const resolution = resolutions.get(group.descriptor.cacheKeyDigest);
+      if (!resolution) {
+        throw new Error("segment cache resolution is missing for chunk cache pack");
+      }
+      entries.set(group.descriptor.cacheKeyDigest, resolution.canonicalFindings);
+    }
+    await writeChunkCacheArtifact({
+      env: options.env as Env,
+      descriptor: chunkPackDescriptor,
+      encryptionKeyBytes: cache.encryptionKeyBytes,
+      entries,
+      segmentTextByDigest,
+    });
+  }
 
   await Promise.all(
     options.items.map(async (item, index) => {
@@ -544,6 +670,183 @@ async function writeCacheArtifact(options: {
   } catch {
     return { writeFailed: true };
   }
+}
+
+async function describeChunkCacheKey(options: {
+  input: SegmentCachePackInput;
+  tenantScope: string;
+  keyBytes: Uint8Array<ArrayBuffer>;
+  policyDigest: string;
+}): Promise<ChunkCacheDescriptor> {
+  if (!/^[a-f0-9]{64}$/.test(options.input.chunkDigest)) {
+    throw new Error("a canonical sha256 chunk digest is required for chunk cache keys");
+  }
+  const tenantDigest = await hmacSha256Hex(
+    options.keyBytes,
+    ["language-tools/cache-tenant@1", options.tenantScope].join("\u001f"),
+  );
+  const chunkContentDigest = await hmacSha256Hex(
+    options.keyBytes,
+    [CHUNK_CACHE_CONTENT_FORM, options.input.chunkDigest].join("\u001f"),
+  );
+  const keyInputs: ChunkCacheDescriptor["keyInputs"] = {
+    schema: CHUNK_CACHE_KEY_SCHEMA,
+    tenantDigest,
+    contractVersion: CONTRACT_VERSION,
+    capabilityRevision: CAPABILITY_REVISION,
+    profile: "proofread",
+    policyDigest: options.policyDigest,
+    chunkSchema: options.input.chunkSchema,
+    chunkContentForm: CHUNK_CACHE_CONTENT_FORM,
+    chunkContentDigest,
+  };
+  const cacheKeyDigest = await hmacSha256Hex(options.keyBytes, canonicalJson(keyInputs));
+  return {
+    artifactId: `sha256:${cacheKeyDigest}`,
+    cacheKeyDigest,
+    keyInputs,
+    objectKey: `cache/v1/tenants/${tenantDigest}/chunks/${cacheKeyDigest}.json`,
+    tenantDigest,
+  };
+}
+
+async function readValidChunkCacheArtifact(options: {
+  env: Env;
+  descriptor: ChunkCacheDescriptor;
+  encryptionKeyBytes: Uint8Array<ArrayBuffer>;
+  segmentTextByDigest: Map<string, string>;
+}): Promise<
+  | { status: "hit"; entries: Map<string, CanonicalFinding[]> }
+  | { status: "missing" | "invalid" | "error" }
+> {
+  let value: unknown;
+  try {
+    const object = await options.env.EVALUATION_ARTIFACTS.get(options.descriptor.objectKey);
+    if (!object) {
+      return { status: "missing" };
+    }
+    value = await object.json();
+  } catch {
+    return { status: "error" };
+  }
+  const parsed = chunkCacheArtifactSchema.safeParse(value);
+  if (!parsed.success) {
+    return { status: "invalid" };
+  }
+  const artifact = parsed.data;
+  if (
+    artifact.cacheKeyDigest !== options.descriptor.cacheKeyDigest ||
+    canonicalJson(artifact.keyInputs) !== canonicalJson(options.descriptor.keyInputs)
+  ) {
+    return { status: "invalid" };
+  }
+
+  let payloadValue: unknown;
+  try {
+    payloadValue = JSON.parse(
+      await decryptPayloadWithDek({
+        payload: artifact.analysis.encryptedFindings,
+        dekBytes: options.encryptionKeyBytes,
+        aad: chunkCacheArtifactAad(options.descriptor),
+      }),
+    );
+  } catch {
+    return { status: "invalid" };
+  }
+  const payload = chunkCachePayloadSchema.safeParse(payloadValue);
+  if (!payload.success || payload.data.entries.length !== options.segmentTextByDigest.size) {
+    return { status: "invalid" };
+  }
+
+  const entries = new Map<string, CanonicalFinding[]>();
+  for (const entry of payload.data.entries) {
+    const segmentText = options.segmentTextByDigest.get(entry.cacheKeyDigest);
+    if (segmentText === undefined || entries.has(entry.cacheKeyDigest)) {
+      return { status: "invalid" };
+    }
+    const findings = await hydrateCachedFindings({
+      findings: entry.findings,
+      segmentText,
+    });
+    if (!findings) {
+      return { status: "invalid" };
+    }
+    entries.set(entry.cacheKeyDigest, findings);
+  }
+  if (entries.size !== options.segmentTextByDigest.size) {
+    return { status: "invalid" };
+  }
+  return { status: "hit", entries };
+}
+
+async function writeChunkCacheArtifact(options: {
+  env: Env;
+  descriptor: ChunkCacheDescriptor;
+  encryptionKeyBytes: Uint8Array<ArrayBuffer>;
+  entries: Map<string, CanonicalFinding[]>;
+  segmentTextByDigest: Map<string, string>;
+}): Promise<{ writeFailed: boolean }> {
+  try {
+    const encryptedFindings = await encryptPayloadWithDek({
+      plaintext: canonicalJson({
+        schema: CHUNK_CACHE_PAYLOAD_SCHEMA,
+        entries: [...options.entries.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([cacheKeyDigest, findings]) => ({
+            cacheKeyDigest,
+            findings: findings.map(stripCanonicalFindingForCache),
+          })),
+      }),
+      dekBytes: options.encryptionKeyBytes,
+      aad: chunkCacheArtifactAad(options.descriptor),
+    });
+    const artifact = {
+      schema: CHUNK_CACHE_ARTIFACT_SCHEMA,
+      cacheKeyDigest: options.descriptor.cacheKeyDigest,
+      keyInputs: options.descriptor.keyInputs,
+      analysis: {
+        backend: "languagetool" as const,
+        serverVersion: LANGUAGETOOL_SERVER_VERSION,
+        encryptedFindings,
+      },
+    };
+    const bytes = new TextEncoder().encode(canonicalJson(artifact));
+    const sha256 = await sha256Hex(bytes);
+    const written = await options.env.EVALUATION_ARTIFACTS.put(
+      options.descriptor.objectKey,
+      bytes,
+      {
+        onlyIf: { etagDoesNotMatch: "*" },
+        httpMetadata: {
+          contentType: "application/json; charset=utf-8",
+        },
+        customMetadata: {
+          sha256,
+          schema: CHUNK_CACHE_ARTIFACT_SCHEMA,
+        },
+      },
+    );
+    if (written !== null) {
+      return { writeFailed: false };
+    }
+    const existing = await readValidChunkCacheArtifact({
+      env: options.env,
+      descriptor: options.descriptor,
+      encryptionKeyBytes: options.encryptionKeyBytes,
+      segmentTextByDigest: options.segmentTextByDigest,
+    });
+    return { writeFailed: existing.status !== "hit" };
+  } catch {
+    return { writeFailed: true };
+  }
+}
+
+function chunkCacheArtifactAad(descriptor: ChunkCacheDescriptor): string {
+  return canonicalJson({
+    schema: CHUNK_CACHE_AAD_SCHEMA,
+    cacheKeyDigest: descriptor.cacheKeyDigest,
+    tenantDigest: descriptor.tenantDigest,
+  });
 }
 
 function cacheArtifactAad(descriptor: SegmentCacheDescriptor): string {

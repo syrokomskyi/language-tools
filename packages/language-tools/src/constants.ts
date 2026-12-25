@@ -4,7 +4,7 @@ export const LANGUAGETOOL_SERVER_VERSION = "6.8";
 export const LANGUAGETOOL_UPSTREAM_COMMIT = "e807fcde6a6506191e1470744d2345da28c26be6";
 export const BACKEND_SECURITY_OVERLAY_REVISION = "secoverlay-1";
 export const CAPABILITY_REVISION =
-  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2";
+  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-3";
 
 export const SYNC_CHECK_LIMITS = Object.freeze({
   maxPayloadBytes: 64 * 1024,

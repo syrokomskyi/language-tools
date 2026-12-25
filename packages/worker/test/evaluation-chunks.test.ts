@@ -271,7 +271,7 @@ describe("sealed evaluation input bundle artifacts", () => {
 });
 
 describe("cached evaluation chunk analysis", () => {
-  it("reuses segment cache artifacts across evaluation chunk executions", async () => {
+  it("reuses repeated evaluation chunks through an immutable pack artifact", async () => {
     const objects = new Map<string, string>();
     const bucket = {
       async get(key: string) {
@@ -341,6 +341,10 @@ describe("cached evaluation chunk analysis", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(first.cache).toMatchObject({ status: "enabled", misses: 1, hits: 0 });
     expect(second.cache).toMatchObject({ status: "enabled", misses: 0, hits: 1 });
-    expect(second.cache.artifactIds).toEqual(first.cache.artifactIds);
+    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(1);
+    const chunkKeys = [...objects.keys()].filter((key) => key.includes("/chunks/"));
+    expect(chunkKeys).toHaveLength(1);
+    const packDigest = /\/chunks\/([a-f0-9]{64})\.json$/.exec(chunkKeys[0])?.[1];
+    expect(second.cache.artifactIds).toEqual([`sha256:${packDigest}`]);
   });
 });
