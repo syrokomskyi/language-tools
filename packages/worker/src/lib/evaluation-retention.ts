@@ -3,11 +3,14 @@ import { ensureEvaluationSchema } from "./evaluation-store.js";
 const DAY_MS = 24 * 60 * 60 * 1_000;
 export const INPUT_ARTIFACT_RETENTION_MS = DAY_MS;
 export const RESULT_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
+export const CACHE_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
 
 export type EvaluationRetentionCleanupSummary = {
   staleJobsFailed: number;
   inputArtifactsDeleted: number;
+  chunkResultArtifactsDeleted: number;
   resultArtifactsDeleted: number;
+  cacheArtifactsDeleted: number;
   jobRowsDeleted: number;
 };
 
@@ -18,6 +21,7 @@ export async function cleanupEvaluationRetention(
   const nowMs = now.getTime();
   const inputCutoffMs = nowMs - INPUT_ARTIFACT_RETENTION_MS;
   const resultCutoffMs = nowMs - RESULT_ARTIFACT_RETENTION_MS;
+  const cacheCutoffMs = nowMs - CACHE_ARTIFACT_RETENTION_MS;
   const metadataCutoffIso = new Date(resultCutoffMs).toISOString();
 
   const staleJobsFailed = await failStaleActiveJobs(
@@ -30,17 +34,27 @@ export async function cleanupEvaluationRetention(
     "input/evaluations/",
     inputCutoffMs,
   );
+  const chunkResultArtifactsDeleted = await deleteExpiredObjects(
+    env,
+    "results/evaluations/",
+    inputCutoffMs,
+    (key) => key.includes("/chunks/"),
+  );
   const resultArtifactsDeleted = await deleteExpiredObjects(
     env,
     "results/evaluations/",
     resultCutoffMs,
+    (key) => !key.includes("/chunks/"),
   );
+  const cacheArtifactsDeleted = await deleteExpiredObjects(env, "cache/", cacheCutoffMs);
   const jobRowsDeleted = await deleteExpiredJobRows(env, metadataCutoffIso);
 
   return {
     staleJobsFailed,
     inputArtifactsDeleted,
+    chunkResultArtifactsDeleted,
     resultArtifactsDeleted,
+    cacheArtifactsDeleted,
     jobRowsDeleted,
   };
 }
@@ -76,7 +90,12 @@ async function deleteExpiredJobRows(env: Env, metadataCutoffIso: string): Promis
   return Number(result.meta.changes ?? 0);
 }
 
-async function deleteExpiredObjects(env: Env, prefix: string, cutoffMs: number): Promise<number> {
+async function deleteExpiredObjects(
+  env: Env,
+  prefix: string,
+  cutoffMs: number,
+  keyMatches: (key: string) => boolean = () => true,
+): Promise<number> {
   let deleted = 0;
   let cursor: string | undefined;
 
@@ -87,7 +106,7 @@ async function deleteExpiredObjects(env: Env, prefix: string, cutoffMs: number):
       limit: 1_000,
     });
     const keys = listed.objects
-      .filter((object) => object.uploaded.getTime() < cutoffMs)
+      .filter((object) => object.uploaded.getTime() < cutoffMs && keyMatches(object.key))
       .map((object) => object.key);
     if (keys.length > 0) {
       await env.EVALUATION_ARTIFACTS.delete(keys);
