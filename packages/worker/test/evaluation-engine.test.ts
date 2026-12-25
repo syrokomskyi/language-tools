@@ -123,12 +123,12 @@ describe("parseEvaluationCreateRequest", () => {
     expect(parsed.inputBundle.corpus.documents).toHaveLength(1);
   });
 
-  it("rejects allow-uncovered allowances longer than 90 days", () => {
+  it("does not invent a maximum allow-uncovered horizon in the generic engine", () => {
     const bundle = validBundle();
     bundle.policy.coverage[0].expiresAt = futureIso(91);
     expect(() =>
       parseEvaluationCreateRequest(JSON.stringify(validCreateRequest(bundle))),
-    ).toThrowError(expect.objectContaining({ status: 400, code: "invalid_request" }));
+    ).not.toThrow();
   });
 
   it("rejects requests whose tenant namespace differs from the bundle namespace", () => {
@@ -155,6 +155,20 @@ describe("analyzeEvaluationBundle", () => {
 
     expect(upstreamCalls).toEqual([{ language: "de-DE", text: "das ist ein Test." }]);
     expect(evidence.coverage.status).toBe("partially-covered");
+    expect(evidence.coverage.facts).toEqual([
+      expect.objectContaining({
+        documentId: "doc-1",
+        segmentId: "de-1",
+        lang: "de",
+        checked: true,
+      }),
+      expect.objectContaining({
+        documentId: "doc-1",
+        segmentId: "uz-1",
+        lang: "uz",
+        checked: false,
+      }),
+    ]);
     expect(evidence.coverage.violations).toEqual([]);
     expect(evidence.findings).toHaveLength(1);
     expect(evidence.findings[0].finding.rule.id).toBe("UPPERCASE_SENTENCE_START");

@@ -3,9 +3,9 @@ import {
   EVALUATION_LIMITS,
   evaluationCreateRequestSchema,
   inputBundleSchema,
-  type CoverageFact,
   type EvaluationCreateRequest,
   type EvaluationEvidence,
+  type EvaluationCoverageFact,
   type EvaluationFinding,
   type InputBundle,
 } from "@warpgogol/language-tools";
@@ -16,7 +16,6 @@ import { canonicalJson, sha256Hex } from "./evaluation-crypto.js";
 import { serviceError } from "./service-error.js";
 
 const EVALUATION_ANALYSIS_CONCURRENCY = 2;
-const MAX_ALLOW_UNCOVERED_MS = 90 * 24 * 60 * 60 * 1000;
 
 export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreateRequest {
   if (!bodyText) {
@@ -47,6 +46,7 @@ export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreate
   }
 
   enforceEvaluationLimits(parsed.data);
+  enforceCoveragePolicyRules(parsed.data.inputBundle);
   return parsed.data;
 }
 
@@ -109,8 +109,6 @@ export function enforceEvaluationLimits(request: EvaluationCreateRequest): void 
       },
     );
   }
-
-  enforceCoveragePolicyLimits(request.inputBundle);
 }
 
 export function parseStoredInputBundle(plaintext: string): InputBundle {
@@ -124,14 +122,13 @@ export function parseStoredInputBundle(plaintext: string): InputBundle {
   if (!parsed.success) {
     throw new Error("decrypted input bundle does not match the typed contract");
   }
-  enforceCoveragePolicyLimits(parsed.data);
+  enforceCoveragePolicyRules(parsed.data);
   return parsed.data;
 }
 
-function enforceCoveragePolicyLimits(bundle: InputBundle): void {
-  const createdAtMs = Date.parse(bundle.createdAt);
+function enforceCoveragePolicyRules(bundle: InputBundle): void {
   const coverageLanguages = new Set<string>();
-  bundle.policy.coverage.forEach((rule, index) => {
+  bundle.policy.coverage.forEach((rule) => {
     if (coverageLanguages.has(rule.lang)) {
       throw serviceError(
         400,
@@ -142,18 +139,6 @@ function enforceCoveragePolicyLimits(bundle: InputBundle): void {
       );
     }
     coverageLanguages.add(rule.lang);
-    if (rule.rule === "allow-uncovered" && rule.expiresAt && Number.isFinite(createdAtMs)) {
-      const expiresAtMs = Date.parse(rule.expiresAt);
-      if (Number.isFinite(expiresAtMs) && expiresAtMs - createdAtMs > MAX_ALLOW_UNCOVERED_MS) {
-        throw serviceError(
-          400,
-          "invalid_request",
-          "allow-uncovered coverage may not exceed 90 days per issuance.",
-          false,
-          { lang: rule.lang, coverageRuleIndex: index },
-        );
-      }
-    }
   });
 }
 
@@ -168,7 +153,7 @@ export async function analyzeEvaluationBundle(options: {
   ctx: ExecutionContext;
 }): Promise<EvaluationEvidence> {
   const tenantScope = `${options.accessConsumerId}\u001f${options.tenantNamespace}`;
-  const coverageFacts: CoverageFact[] = [];
+  const coverageFacts: EvaluationCoverageFact[] = [];
   const coverageViolations: EvaluationEvidence["coverage"]["violations"] = [];
   const analyzable: Array<{
     document: InputBundle["corpus"]["documents"][number];
@@ -187,6 +172,7 @@ export async function analyzeEvaluationBundle(options: {
       const backendCode = backendLanguageCode(effectiveLang);
       const checked = status !== "unsupported" && backendCode !== undefined;
       coverageFacts.push({
+        documentId: document.documentId,
         segmentId: segment.segmentId,
         lang: effectiveLang,
         status,
@@ -338,7 +324,7 @@ function evaluateCoveragePolicy(options: {
   documentId: string;
   segmentId: string;
   lang: string;
-  capabilityStatus: CoverageFact["status"];
+  capabilityStatus: EvaluationCoverageFact["status"];
   checked: boolean;
   violations: EvaluationEvidence["coverage"]["violations"];
 }): void {

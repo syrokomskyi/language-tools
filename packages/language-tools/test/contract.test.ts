@@ -3,6 +3,8 @@ import {
   LanguageToolsApiError,
   LanguageToolsClient,
   checkRequestSchema,
+  editorialPolicySchema,
+  evaluationCreateRequestSchema,
   cloudflareServiceTokenHeaders,
 } from "../src/index.js";
 
@@ -44,6 +46,74 @@ describe("checkRequestSchema", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("evaluation contract", () => {
+  const validCreate = () => ({
+    schema: "language-tools/evaluation-create@1",
+    tenantNamespace: "warpgogol",
+    inputBundle: {
+      schema: "language-tools/input-bundle@1",
+      bundleRevision: "bundle-1",
+      tenantNamespace: "warpgogol",
+      createdAt: new Date().toISOString(),
+      corpus: {
+        schema: "test/corpus@1",
+        documents: [
+          {
+            documentId: "doc-1",
+            lang: "de",
+            segments: [{ segmentId: "s1", text: "Das ist ein Test." }],
+          },
+        ],
+      },
+      policy: {
+        schema: "language-tools/editorial-policy@1",
+        allowTerms: [],
+        disabledRules: [],
+        coverage: [
+          {
+            lang: "de",
+            rule: "require-verified",
+          },
+        ],
+      },
+      baseline: {
+        schema: "test/baseline@1",
+        entries: [],
+      },
+      editorial: {
+        revision: "editorial-1",
+      },
+    },
+  });
+
+  it("accepts a minimal typed evaluation create request", () => {
+    expect(evaluationCreateRequestSchema.parse(validCreate()).tenantNamespace).toBe("warpgogol");
+  });
+
+  it("fails closed when create and bundle tenant namespaces differ", () => {
+    const request = validCreate();
+    request.inputBundle.tenantNamespace = "other-tenant";
+    expect(evaluationCreateRequestSchema.safeParse(request).success).toBe(false);
+  });
+
+  it("rejects contradictory disabled-rule scopes", () => {
+    const policy = {
+      schema: "language-tools/editorial-policy@1",
+      allowTerms: [],
+      disabledRules: [
+        {
+          ruleId: "RULE_A",
+          reason: "test fixture",
+          scope: { ruleId: "RULE_B" },
+        },
+      ],
+      coverage: [],
+    };
+
+    expect(editorialPolicySchema.safeParse(policy).success).toBe(false);
   });
 });
 

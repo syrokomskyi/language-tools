@@ -203,7 +203,14 @@ export const editorialPolicySchema = z.strictObject({
         scope: editorialPolicyScopeSchema.optional(),
       }),
     )
-    .default([]),
+    .default([])
+    .refine(
+      (entries) =>
+        entries.every((entry) => !entry.scope?.ruleId || entry.scope.ruleId === entry.ruleId),
+      {
+        message: "disabledRules scope.ruleId must match the entry ruleId when present",
+      },
+    ),
   coverage: z
     .array(
       z
@@ -324,6 +331,15 @@ export const evaluationCreatedResponseSchema = z.object({
   inputDigests: z.object({
     bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   }),
+});
+
+export const evaluationCoverageFactSchema = z.object({
+  documentId: opaqueIdSchema,
+  segmentId: opaqueIdSchema,
+  lang: languageCodeSchema,
+  status: languageStatusSchema,
+  checked: z.boolean(),
+  reason: z.string().optional(),
 });
 
 export const evaluationCoverageViolationSchema = z.object({
@@ -476,6 +492,7 @@ export type InputBundle = z.infer<typeof inputBundleSchema>;
 export type EvaluationCreateRequest = z.infer<typeof evaluationCreateRequestSchema>;
 export type EvaluationCreatedResponse = z.infer<typeof evaluationCreatedResponseSchema>;
 export type EvaluationStatus = z.infer<typeof evaluationStatusSchema>;
+export type EvaluationCoverageFact = z.infer<typeof evaluationCoverageFactSchema>;
 export type EvaluationFinding = z.infer<typeof evaluationFindingSchema>;
 export type EvaluationEvidence = z.infer<typeof evaluationEvidenceSchema>;
 export type EvaluationResultResponse = z.infer<typeof evaluationResultResponseSchema>;
