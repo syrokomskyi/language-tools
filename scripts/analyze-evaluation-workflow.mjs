@@ -1,0 +1,533 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ANALYZED_LANGUAGES = new Set(["de", "uk", "ru"]);
+const CHUNK_MAX_SEGMENTS = 128;
+const CHUNK_MAX_CHARS = 64_000;
+
+const options = parseArgs(process.argv.slice(2));
+if (!options.evaluationId || !options.output) {
+  console.error(
+    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>]",
+  );
+  process.exit(2);
+}
+
+const workflowName = options.workflowName ?? "language-tools-dev-evaluations";
+const workflowRaw = options.workflowJson
+  ? readFileSync(options.workflowJson, "utf8")
+  : cfRaw([
+      "workflows",
+      "instances",
+      "get",
+      options.evaluationId,
+      "--workflow-name",
+      workflowName,
+      "--simple",
+      "false",
+      "--order",
+      "asc",
+    ]);
+const workflow = JSON.parse(workflowRaw);
+const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
+const analyzeSteps = steps
+  .map((step) => parseAnalyzeStep(step))
+  .filter(Boolean)
+  .sort((left, right) => left.chunkIndex - right.chunkIndex);
+if (analyzeSteps.length === 0) {
+  throw new Error(`workflow ${options.evaluationId} has no analyze-input-chunk steps`);
+}
+
+const preparationStep = steps.find((step) => step.name?.startsWith("prepare-evaluation-input"));
+const preparationOutput = parseStepOutput(preparationStep);
+const chunkMetadata = new Map();
+for (const chunk of preparationOutput?.chunks ?? []) {
+  chunkMetadata.set(chunk.index, {
+    segmentCount: chunk.segmentCount,
+    charCount: chunk.charCount,
+    documentCount: chunk.documentCount,
+  });
+}
+for (const step of analyzeSteps) {
+  const metadata = chunkMetadata.get(step.chunkIndex);
+  if (metadata) {
+    Object.assign(step, metadata);
+  }
+}
+
+const schedulingParallelism = workflow.output?.scheduling?.parallelism ?? 2;
+const execution = analyzeExecution(analyzeSteps, schedulingParallelism);
+const inputModel = options.input ? analyzeInputModel(options.input) : undefined;
+const scheduling = analyzeScheduling(workflow.output?.scheduling, analyzeSteps, execution);
+const baseline = options.baselineAnalysis
+  ? analyzeBaseline(options.baselineAnalysis, execution, inputModel)
+  : undefined;
+
+const summary = {
+  schema: "language-tools/evaluation-chunk-scheduling-analysis@1",
+  generatedAt: new Date().toISOString(),
+  target: {
+    evaluationId: options.evaluationId,
+    workflowName,
+  },
+  workflow: {
+    versionId: workflow.versionId,
+    status: workflow.status,
+    success: workflow.success,
+    queued: workflow.queued,
+    start: workflow.start,
+    end: workflow.end,
+    stepCount: workflow.step_count,
+    output: publicWorkflowOutput(workflow.output),
+  },
+  inputModel,
+  execution,
+  scheduling,
+  baseline,
+  rows: analyzeSteps.map((step) => ({
+    chunkIndex: step.chunkIndex,
+    start: step.start,
+    end: step.end,
+    durationSeconds: step.durationSeconds,
+    findings: step.findings,
+    cacheHits: step.cacheHits,
+    cacheMisses: step.cacheMisses,
+    attempts: step.attempts,
+    segmentCount: step.segmentCount,
+    charCount: step.charCount,
+    documentCount: step.documentCount,
+  })),
+};
+
+mkdirSync(dirname(options.output), { recursive: true });
+writeFileSync(options.output, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
+chmodSync(options.output, 0o600);
+console.log(
+  JSON.stringify(
+    {
+      output: options.output,
+      evaluationId: options.evaluationId,
+      status: workflow.status,
+      slotUtilization: execution.slotUtilization,
+      maxObservedParallelism: execution.maxObservedParallelism,
+      cacheMisses: execution.totals.cacheMisses,
+      schedulingAlgorithm: scheduling?.algorithm,
+      schedulingValid: scheduling?.valid,
+    },
+    null,
+    2,
+  ),
+);
+
+function parseAnalyzeStep(step) {
+  const match = /^analyze-input-chunk-(\d{6})(?:-\d+)?$/.exec(step?.name ?? "");
+  if (!match || !step.start || !step.end) {
+    return undefined;
+  }
+  const output = parseStepOutput(step) ?? {};
+  const startMs = Date.parse(step.start);
+  const endMs = Date.parse(step.end);
+  return {
+    chunkIndex: Number.parseInt(match[1], 10),
+    name: step.name,
+    start: step.start,
+    end: step.end,
+    startMs,
+    endMs,
+    durationSeconds: round((endMs - startMs) / 1000),
+    findings: output.findings,
+    cacheHits: output.cacheHits,
+    cacheMisses: output.cacheMisses,
+    attempts: Array.isArray(step.attempts) ? step.attempts.length : undefined,
+    success: step.success === true,
+  };
+}
+
+function parseStepOutput(step) {
+  if (!step?.output) {
+    return undefined;
+  }
+  if (typeof step.output === "object") {
+    return step.output;
+  }
+  try {
+    return JSON.parse(step.output);
+  } catch {
+    return undefined;
+  }
+}
+
+function analyzeExecution(rows, parallelism = 2) {
+  const firstStartMs = Math.min(...rows.map((row) => row.startMs));
+  const lastEndMs = Math.max(...rows.map((row) => row.endMs));
+  const spanSeconds = round((lastEndMs - firstStartMs) / 1000);
+  const workSeconds = round(rows.reduce((sum, row) => sum + row.durationSeconds, 0));
+  const capacitySeconds = round(spanSeconds * parallelism);
+  const events = rows
+    .flatMap((row) => [
+      { timeMs: row.startMs, delta: 1 },
+      { timeMs: row.endMs, delta: -1 },
+    ])
+    .sort((left, right) => left.timeMs - right.timeMs || left.delta - right.delta);
+  let active = 0;
+  let maxObservedParallelism = 0;
+  let fullyBusyMs = 0;
+  let previousTimeMs;
+  for (const event of events) {
+    if (previousTimeMs !== undefined && active === parallelism) {
+      fullyBusyMs += event.timeMs - previousTimeMs;
+    }
+    active += event.delta;
+    maxObservedParallelism = Math.max(maxObservedParallelism, active);
+    previousTimeMs = event.timeMs;
+  }
+  const durations = rows.map((row) => row.durationSeconds).sort((left, right) => left - right);
+  return {
+    chunks: rows.length,
+    successfulChunks: rows.filter((row) => row.success).length,
+    firstStart: new Date(firstStartMs).toISOString(),
+    lastEnd: new Date(lastEndMs).toISOString(),
+    spanSeconds,
+    workSeconds,
+    parallelism,
+    capacitySeconds,
+    slotUtilization: capacitySeconds > 0 ? round(workSeconds / capacitySeconds, 6) : undefined,
+    fullyBusySeconds: round(fullyBusyMs / 1000),
+    fullyBusyShareOfSpan: spanSeconds > 0 ? round(fullyBusyMs / 1000 / spanSeconds, 6) : undefined,
+    maxObservedParallelism,
+    durations: {
+      minSeconds: durations[0],
+      p50Seconds: percentile(durations, 0.5),
+      meanSeconds: round(workSeconds / rows.length),
+      p95Seconds: percentile(durations, 0.95),
+      maxSeconds: durations[durations.length - 1],
+    },
+    totals: {
+      findings: rows.reduce((sum, row) => sum + (row.findings ?? 0), 0),
+      cacheHits: rows.reduce((sum, row) => sum + (row.cacheHits ?? 0), 0),
+      cacheMisses: rows.reduce((sum, row) => sum + (row.cacheMisses ?? 0), 0),
+      attempts: rows.reduce((sum, row) => sum + (row.attempts ?? 0), 0),
+    },
+  };
+}
+
+function analyzeScheduling(outputScheduling, rows, execution) {
+  if (!outputScheduling) {
+    return {
+      status: "missing",
+      valid: false,
+      failures: ["workflow output does not contain scheduling metadata"],
+    };
+  }
+  const failures = [];
+  const lanes = Array.isArray(outputScheduling.lanes) ? outputScheduling.lanes : [];
+  const assigned = new Map();
+  for (const lane of lanes) {
+    for (const [position, chunkIndex] of (lane.chunkIndexes ?? []).entries()) {
+      if (assigned.has(chunkIndex)) {
+        failures.push(`chunk ${chunkIndex} is assigned more than once`);
+      }
+      assigned.set(chunkIndex, { laneIndex: lane.laneIndex, position });
+    }
+  }
+  const rowIndexes = new Set(rows.map((row) => row.chunkIndex));
+  for (const index of rowIndexes) {
+    if (!assigned.has(index)) {
+      failures.push(`chunk ${index} is missing from scheduling metadata`);
+    }
+  }
+  for (const index of assigned.keys()) {
+    if (!rowIndexes.has(index)) {
+      failures.push(`scheduled chunk ${index} has no workflow step`);
+    }
+  }
+
+  const laneRows = lanes.map((lane) => {
+    const laneSteps = (lane.chunkIndexes ?? [])
+      .map((chunkIndex) => rows.find((row) => row.chunkIndex === chunkIndex))
+      .filter(Boolean);
+    let overlapCount = 0;
+    let orderViolationCount = 0;
+    for (let index = 1; index < laneSteps.length; index += 1) {
+      if (laneSteps[index].startMs < laneSteps[index - 1].endMs) {
+        overlapCount += 1;
+      }
+      if (laneSteps[index].startMs < laneSteps[index - 1].startMs) {
+        orderViolationCount += 1;
+      }
+    }
+    return {
+      laneIndex: lane.laneIndex,
+      estimatedChars: lane.estimatedChars,
+      segmentCount: lane.segmentCount,
+      chunks: lane.chunkIndexes?.length ?? 0,
+      firstChunkIndexes: (lane.chunkIndexes ?? []).slice(0, 8),
+      workSeconds: round(laneSteps.reduce((sum, row) => sum + row.durationSeconds, 0)),
+      firstStart: laneSteps[0]?.start,
+      lastEnd: laneSteps[laneSteps.length - 1]?.end,
+      overlapCount,
+      orderViolationCount,
+    };
+  });
+  for (const lane of laneRows) {
+    if (lane.overlapCount !== 0) {
+      failures.push(`lane ${lane.laneIndex} has overlapping chunk steps`);
+    }
+  }
+  if (execution.maxObservedParallelism > lanes.length) {
+    failures.push(
+      `observed parallelism ${execution.maxObservedParallelism} exceeds scheduling lanes ${lanes.length}`,
+    );
+  }
+  return {
+    status: "present",
+    valid: failures.length === 0,
+    failures,
+    algorithm: outputScheduling.algorithm,
+    parallelism: outputScheduling.parallelism,
+    lanes: laneRows,
+  };
+}
+
+function analyzeInputModel(path) {
+  const bytes = readFileSync(path);
+  const request = JSON.parse(bytes.toString("utf8"));
+  const bundle = request.inputBundle;
+  if (!bundle) {
+    throw new Error("--input must contain an evaluation create request with inputBundle");
+  }
+  const flat = [];
+  for (const document of bundle.corpus.documents) {
+    for (const segment of document.segments) {
+      flat.push({ document, segment });
+    }
+  }
+  const chunks = [];
+  let current = [];
+  let currentChars = 0;
+  const flush = () => {
+    if (current.length > 0) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+  };
+  for (const item of flat) {
+    if (
+      current.length > 0 &&
+      (current.length >= CHUNK_MAX_SEGMENTS ||
+        currentChars + item.segment.text.length > CHUNK_MAX_CHARS)
+    ) {
+      flush();
+    }
+    current.push(item);
+    currentChars += item.segment.text.length;
+  }
+  flush();
+
+  const firstByKey = new Map();
+  const chunksByKey = new Map();
+  const occurrencesByKey = new Map();
+  const distinctLookupsByChunk = [];
+  let analyzedSegments = 0;
+  let analyzedChars = 0;
+  chunks.forEach((chunk, chunkIndex) => {
+    const keysInChunk = new Set();
+    for (const { document, segment } of chunk) {
+      const lang = segment.lang ?? document.lang;
+      if (!ANALYZED_LANGUAGES.has(lang)) {
+        continue;
+      }
+      analyzedSegments += 1;
+      analyzedChars += segment.text.length;
+      const key = JSON.stringify([lang, segment.kind ?? null, segment.text]);
+      keysInChunk.add(key);
+      if (!firstByKey.has(key)) {
+        firstByKey.set(key, { chunkIndex, chars: segment.text.length });
+      }
+      if (!chunksByKey.has(key)) {
+        chunksByKey.set(key, new Set());
+      }
+      chunksByKey.get(key).add(chunkIndex);
+      occurrencesByKey.set(key, (occurrencesByKey.get(key) ?? 0) + 1);
+    }
+    distinctLookupsByChunk.push(keysInChunk.size);
+  });
+
+  let samePairExtraKeys = 0;
+  let samePairExtraChars = 0;
+  for (const [key, first] of firstByKey) {
+    const pair = Math.floor(first.chunkIndex / 2);
+    if (
+      [...chunksByKey.get(key)].some(
+        (chunkIndex) => chunkIndex !== first.chunkIndex && Math.floor(chunkIndex / 2) === pair,
+      )
+    ) {
+      samePairExtraKeys += 1;
+      samePairExtraChars += first.chars;
+    }
+  }
+  return {
+    inputSha256: `sha256:${sha256Hex(bytes)}`,
+    tenantNamespace: bundle.tenantNamespace,
+    chunks: chunks.length,
+    documents: bundle.corpus.documents.length,
+    segments: flat.length,
+    analyzedSegments,
+    analyzedChars,
+    firstUniqueKeys: firstByKey.size,
+    firstUniqueChars: [...firstByKey.values()].reduce((sum, entry) => sum + entry.chars, 0),
+    samePairExtraKeys,
+    samePairExtraChars,
+    expectedPairBarrierColdCacheMisses: firstByKey.size + samePairExtraKeys,
+    distinctAnalyzedKeyChunkLookups: distinctLookupsByChunk.reduce((sum, count) => sum + count, 0),
+    repeatedKeyCount: [...occurrencesByKey.values()].filter((count) => count > 1).length,
+    multiChunkKeyCount: [...chunksByKey.values()].filter((entries) => entries.size > 1).length,
+  };
+}
+
+function analyzeBaseline(path, execution, inputModel) {
+  if (!existsSync(path)) {
+    throw new Error(`baseline analysis does not exist: ${path}`);
+  }
+  const bytes = readFileSync(path);
+  const baseline = JSON.parse(bytes.toString("utf8"));
+  const baselineRows = Array.isArray(baseline.rows)
+    ? baseline.rows
+        .filter(
+          (row) =>
+            Number.isFinite(Date.parse(row.start)) &&
+            Number.isFinite(Date.parse(row.end)) &&
+            typeof row.durationSeconds === "number",
+        )
+        .map((row) => ({
+          ...row,
+          startMs: Date.parse(row.start),
+          endMs: Date.parse(row.end),
+          success: row.success ?? true,
+        }))
+    : [];
+  const measuredExecution = baselineRows.length > 0 ? analyzeExecution(baselineRows, 2) : undefined;
+  const baselineExecution =
+    measuredExecution ??
+    (baseline.pairBarrier
+      ? {
+          spanSeconds: baseline.pairBarrier.waveSeconds,
+          workSeconds: baseline.pairBarrier.workSeconds,
+          idleSeconds: baseline.pairBarrier.idleSeconds,
+          slotUtilization: baseline.pairBarrier.slotUtilization,
+        }
+      : baseline.execution);
+  if (!baselineExecution) {
+    throw new Error("baseline analysis has neither rows, pairBarrier, nor execution data");
+  }
+  const baselineMisses = baseline.totals?.cacheMisses ?? baseline.execution?.totals?.cacheMisses;
+  return {
+    inputSha256: `sha256:${sha256Hex(bytes)}`,
+    evaluationId: baseline.target?.evaluationId,
+    workflowStart: baseline.workflowStart ?? baseline.workflow?.start,
+    workflowEnd: baseline.workflowEnd ?? baseline.workflow?.end,
+    execution: baselineExecution,
+    measuredExecution,
+    pairBarrier: baseline.pairBarrier,
+    totals: baseline.totals,
+    comparison: {
+      spanSecondsDelta: round(execution.spanSeconds - baselineExecution.spanSeconds),
+      spanSecondsReductionRatio:
+        baselineExecution.spanSeconds > 0
+          ? round(1 - execution.spanSeconds / baselineExecution.spanSeconds, 6)
+          : undefined,
+      slotUtilizationDelta: round(execution.slotUtilization - baselineExecution.slotUtilization, 6),
+      cacheMissesDelta:
+        typeof baselineMisses === "number"
+          ? execution.totals.cacheMisses - baselineMisses
+          : undefined,
+      idealFirstUniqueKeys: inputModel?.firstUniqueKeys,
+      currentMissOverhead:
+        inputModel?.firstUniqueKeys === undefined
+          ? undefined
+          : execution.totals.cacheMisses - inputModel.firstUniqueKeys,
+    },
+  };
+}
+
+function publicWorkflowOutput(output) {
+  if (!output) {
+    return undefined;
+  }
+  return {
+    status: output.status,
+    evidenceRef: output.evidenceRef,
+    chunks: output.chunks,
+    cache: output.cache,
+    scheduling: output.scheduling
+      ? {
+          algorithm: output.scheduling.algorithm,
+          parallelism: output.scheduling.parallelism,
+          lanes: output.scheduling.lanes?.map((lane) => ({
+            laneIndex: lane.laneIndex,
+            estimatedChars: lane.estimatedChars,
+            segmentCount: lane.segmentCount,
+            chunks: lane.chunkIndexes?.length ?? 0,
+          })),
+        }
+      : undefined,
+  };
+}
+
+function percentile(sorted, fraction) {
+  if (sorted.length === 0) {
+    return undefined;
+  }
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1));
+  return sorted[index];
+}
+
+function round(value, digits = 3) {
+  return Number(value.toFixed(digits));
+}
+
+function sha256Hex(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function cfRaw(args) {
+  const result = spawnSync(
+    process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+    ["--dir", "packages/worker", "exec", "cf", ...args],
+    {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: process.env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `cf ${args.join(" ")} failed: ${(result.stderr || result.stdout).slice(0, 800)}`,
+    );
+  }
+  return result.stdout;
+}
+
+function parseArgs(args) {
+  const result = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const key = args[index];
+    if (!key.startsWith("--")) {
+      throw new Error(`unexpected positional argument: ${key}`);
+    }
+    result[toCamelCase(key.slice(2))] = args[index + 1];
+    index += 1;
+  }
+  return result;
+}
+
+function toCamelCase(value) {
+  return value.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+}
