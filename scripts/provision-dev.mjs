@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const workerDir = join(root, "packages/worker");
+const d1MigrationsDir = join(workerDir, "migrations");
 const provisioningDir = join(root, "artifacts", "provisioning");
 const secretEnvPath = join(provisioningDir, "dev-service-token.env");
 const workerSecretsPath = join(provisioningDir, "dev-worker-secrets.env");
@@ -17,6 +18,7 @@ const ROTATION_GRACE_MS = 60 * 60 * 1000;
 const config = {
   hostname: process.env.LANGUAGE_TOOLS_DEV_HOSTNAME ?? "dev.language.warpgogol.com",
   workerName: "language-tools-dev",
+  d1DatabaseName: "language-tools-dev-evaluations",
   appName: "language-tools-dev",
   policyName: "language-tools-dev-service-auth",
   tokenName: "language-tools-dev-consumer",
@@ -25,6 +27,62 @@ const config = {
     product: "language-tools",
     environment: "development",
   },
+};
+
+const expectedD1Schema = {
+  tables: {
+    evaluations: [
+      "evaluation_id",
+      "tenant_scope",
+      "tenant_namespace",
+      "status",
+      "created_at",
+      "started_at",
+      "completed_at",
+      "detail_level",
+      "input_digest",
+      "request_digest",
+      "idempotency_key",
+      "input_artifact_key",
+      "result_artifact_key",
+      "evidence_ref",
+      "verdict_json",
+      "error_code",
+      "error_message",
+      "input_bytes",
+      "segment_count",
+      "document_count",
+      "workflow_instance_id",
+    ],
+    evaluation_input_artifacts: [
+      "artifact_id",
+      "tenant_scope",
+      "tenant_namespace",
+      "status",
+      "created_at",
+      "expires_at",
+      "deleted_at",
+      "bundle_digest",
+      "corpus_digest",
+      "policy_digest",
+      "baseline_digest",
+      "request_digest",
+      "idempotency_key",
+      "artifact_key",
+      "input_bytes",
+      "segment_count",
+      "document_count",
+      "char_count",
+      "consumed_evaluation_id",
+    ],
+  },
+  indexes: [
+    "evaluations_tenant_idempotency",
+    "evaluations_tenant_created",
+    "evaluations_status_tenant",
+    "evaluation_input_artifacts_tenant_idempotency",
+    "evaluation_input_artifacts_tenant_created",
+  ],
 };
 
 const args = process.argv.slice(2);
@@ -98,12 +156,23 @@ async function main() {
     },
     policy: publicPolicyFacts(policyOutcome.policy),
     application: publicApplicationFacts(appOutcome.application),
+    d1Database: {
+      name: config.d1DatabaseName,
+      migrationsDirectory: "packages/worker/migrations",
+    },
   };
   await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
 
+  const d1DatabaseOutcome = ensureD1Database();
+  const d1MigrationOutcome = applyD1Migrations(d1DatabaseOutcome.database);
   const deployOutcome = noDeploy
     ? { status: "skipped", reason: "--no-deploy" }
-    : deployDevWorker({ teamDomain, aud: appOutcome.application.aud, workerSecretsOutcome });
+    : deployDevWorker({
+        teamDomain,
+        aud: appOutcome.application.aud,
+        workerSecretsOutcome,
+        d1DatabaseId: d1DatabaseOutcome.database.uuid,
+      });
   const verification = noDeploy
     ? { status: "not-run", reason: "--no-deploy" }
     : deployOutcome.status !== "deployed"
@@ -139,7 +208,11 @@ async function main() {
       policy: policyOutcome.change,
       application: appOutcome.change,
       workerSecrets: workerSecretsOutcome.change,
+      d1Database: d1DatabaseOutcome.change,
+      d1Migrations: d1MigrationOutcome.status,
     },
+    d1Database: d1DatabaseOutcome,
+    d1Migrations: d1MigrationOutcome,
     deployment: deployOutcome,
     verification,
     rotationCompletion,
@@ -171,12 +244,22 @@ function desiredPlan() {
       include: [{ service_token: { token_id: tokenIdPlaceholder } }],
     },
     application: applicationBody(policyIdPlaceholder),
+    d1Database: {
+      name: config.d1DatabaseName,
+      migrationsDirectory: "packages/worker/migrations",
+      migrationTable: "d1_migrations",
+      applyBeforeDeploy:
+        "cf d1 migrations apply <resolved dev database UUID> --dir packages/worker/migrations",
+      existingRows:
+        "preserved: the initial migration is adoptive and uses IF NOT EXISTS only for the pre-existing schema",
+    },
     deployment: {
       command: "cf deploy --mode development --secrets-file <gitignored dev-worker-secrets.env>",
       workerName: config.workerName,
       environmentInputs: [
         "LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN=<Zero Trust auth domain>",
         "LANGUAGE_TOOLS_ACCESS_POLICY_AUD=<Access application AUD>",
+        "LANGUAGE_TOOLS_DEV_D1_DATABASE_ID=<resolved dev D1 database UUID>",
         "LANGUAGE_TOOLS_DEV_CRON_SCHEDULE=<optional isolated-dev verification cron override>",
         "LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
         "LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
@@ -232,6 +315,15 @@ function validatePlanWithCf(plan) {
       "create",
       "--body",
       JSON.stringify(plan.application),
+    ]),
+    validateCf(["d1", "create", "--name", plan.d1Database.name]),
+    validateCf([
+      "d1",
+      "migrations",
+      "apply",
+      "00000000-0000-4000-8000-000000000000",
+      "--dir",
+      d1MigrationsDir,
     ]),
   ];
 }
@@ -567,7 +659,103 @@ function normalizeRuleList(rules) {
   });
 }
 
-function deployDevWorker({ teamDomain, aud, workerSecretsOutcome }) {
+function ensureD1Database() {
+  const databases = asArray(
+    cfJson([
+      "d1",
+      "list",
+      "--name",
+      config.d1DatabaseName,
+      "--fields",
+      "uuid,name,jurisdiction,created_at",
+    ]),
+  );
+  const exact = databases.filter((entry) => entry.name === config.d1DatabaseName);
+  if (exact.length > 1) {
+    throw new Error(
+      `Expected at most one D1 database named ${config.d1DatabaseName}, found ${exact.length}. Review remote state manually.`,
+    );
+  }
+  if (exact.length === 1) {
+    return { database: exact[0], change: "unchanged" };
+  }
+
+  const created = cfJson(["d1", "create", "--name", config.d1DatabaseName]);
+  if (!created?.uuid) {
+    throw new Error(`cf d1 create did not return a UUID for ${config.d1DatabaseName}.`);
+  }
+  return { database: created, change: "created" };
+}
+
+function applyD1Migrations(database) {
+  const before = listUnappliedD1Migrations(database.uuid);
+  if (before.length === 0) {
+    verifyD1MigrationSchema(database.uuid);
+    return {
+      status: "already-current",
+      databaseId: database.uuid,
+      applied: [],
+      remaining: [],
+      schemaVerification: "pass",
+    };
+  }
+
+  const result = cf(["d1", "migrations", "apply", database.uuid, "--dir", d1MigrationsDir]);
+  if (result.status !== 0) {
+    throw new Error(`cf d1 migrations apply failed: ${redact(result.stderr || result.stdout)}`);
+  }
+  const remaining = listUnappliedD1Migrations(database.uuid);
+  if (remaining.length > 0) {
+    throw new Error(`D1 migrations remain unapplied after apply: ${remaining.join(", ")}`);
+  }
+  verifyD1MigrationSchema(database.uuid);
+  return {
+    status: "applied",
+    databaseId: database.uuid,
+    applied: before,
+    remaining,
+    schemaVerification: "pass",
+  };
+}
+
+function verifyD1MigrationSchema(databaseId) {
+  const batch = [
+    ...Object.keys(expectedD1Schema.tables).map((table) => ({
+      sql: `PRAGMA table_info(${table})`,
+    })),
+    {
+      sql: 'SELECT name FROM sqlite_master WHERE type = "index" ORDER BY name',
+    },
+  ];
+  const results = asArray(cfJson(["d1", "query", databaseId, "--batch", JSON.stringify(batch)]));
+  const failures = [];
+  Object.entries(expectedD1Schema.tables).forEach(([table, expectedColumns], index) => {
+    const columns = (results[index]?.results ?? []).map((column) => column.name);
+    if (JSON.stringify(columns) !== JSON.stringify(expectedColumns)) {
+      failures.push(
+        `${table} columns differ: expected [${expectedColumns.join(", ")}], got [${columns.join(", ")}]`,
+      );
+    }
+  });
+  const indexRows = results[Object.keys(expectedD1Schema.tables).length]?.results ?? [];
+  const indexes = new Set(indexRows.map((row) => row.name));
+  const missingIndexes = expectedD1Schema.indexes.filter((name) => !indexes.has(name));
+  if (missingIndexes.length > 0) {
+    failures.push(`missing indexes: ${missingIndexes.join(", ")}`);
+  }
+  if (failures.length > 0) {
+    throw new Error(`D1 migration schema verification failed: ${failures.join("; ")}`);
+  }
+}
+
+function listUnappliedD1Migrations(databaseId) {
+  const value = cfJson(["d1", "migrations", "list", databaseId, "--dir", d1MigrationsDir]);
+  return asArray(value)
+    .map((entry) => (typeof entry === "string" ? entry : (entry.Name ?? entry.name ?? undefined)))
+    .filter((entry) => typeof entry === "string");
+}
+
+function deployDevWorker({ teamDomain, aud, workerSecretsOutcome, d1DatabaseId }) {
   const result = spawnSync(
     pnpm,
     [
@@ -587,6 +775,7 @@ function deployDevWorker({ teamDomain, aud, workerSecretsOutcome }) {
         ...process.env,
         LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN: teamDomain,
         LANGUAGE_TOOLS_ACCESS_POLICY_AUD: aud,
+        LANGUAGE_TOOLS_DEV_D1_DATABASE_ID: d1DatabaseId,
       },
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],

@@ -10,6 +10,12 @@ const workerDir = join(root, "packages/worker");
 const rawForwardedArgs = process.argv.slice(2);
 const forwardedArgs = rawForwardedArgs[0] === "--" ? rawForwardedArgs.slice(1) : rawForwardedArgs;
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+const defaultLocalD1DatabaseId = "7ca1d1db-0000-4000-8000-000000000001";
+const localD1DatabaseId =
+  process.env.LANGUAGE_TOOLS_LOCAL_D1_DATABASE_ID ?? defaultLocalD1DatabaseId;
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localD1DatabaseId)) {
+  throw new Error("LANGUAGE_TOOLS_LOCAL_D1_DATABASE_ID must be a UUID when set.");
+}
 const cfArgs = ["--dir", workerDir, "exec", "cf", "dev", "--mode", "development"];
 if (forwardedArgs.length > 0) {
   cfArgs.push("--", ...forwardedArgs);
@@ -26,14 +32,44 @@ if (contractBuild.status !== 0) {
   process.exit(contractBuild.status ?? 1);
 }
 
+applyLocalD1Migrations(localD1DatabaseId);
+
 const child = spawn(pnpm, cfArgs, {
   cwd: root,
   env: {
     ...process.env,
     LANGUAGE_TOOLS_LOCAL_ACCESS_SIMULATION: "1",
+    LANGUAGE_TOOLS_DEV_D1_DATABASE_ID: localD1DatabaseId,
   },
   stdio: "inherit",
 });
+
+function applyLocalD1Migrations(databaseId) {
+  const migrationApply = spawnSync(
+    pnpm,
+    [
+      "--dir",
+      workerDir,
+      "exec",
+      "cf",
+      "d1",
+      "migrations",
+      "apply",
+      databaseId,
+      "--local",
+      "--dir",
+      join(workerDir, "migrations"),
+    ],
+    {
+      cwd: root,
+      env: process.env,
+      stdio: "inherit",
+    },
+  );
+  if (migrationApply.status !== 0) {
+    process.exit(migrationApply.status ?? 1);
+  }
+}
 
 function validVersionedKey(value) {
   if (!value?.startsWith("v1.")) {

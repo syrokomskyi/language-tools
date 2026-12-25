@@ -13,6 +13,16 @@ export default defineConfig(({ mode }) => {
     ? "17 3 * * *"
     : (process.env.LANGUAGE_TOOLS_DEV_CRON_SCHEDULE ?? "17 3 * * *");
   const devRetentionOverride = (name: string) => (production ? "" : (process.env[name] ?? ""));
+  const d1DatabaseIdEnv = production
+    ? "LANGUAGE_TOOLS_PROD_D1_DATABASE_ID"
+    : "LANGUAGE_TOOLS_DEV_D1_DATABASE_ID";
+  const d1DatabaseId = process.env[d1DatabaseIdEnv] ?? "";
+  if (
+    d1DatabaseId !== "" &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d1DatabaseId)
+  ) {
+    throw new Error(`${d1DatabaseIdEnv} must be a UUID when set.`);
+  }
 
   const languageToolContainer = defineContainer({
     name: production ? "language-tools-languagetool" : "language-tools-languagetool-dev",
@@ -40,6 +50,7 @@ export default defineConfig(({ mode }) => {
         CF_VERSION_METADATA: bindings.versionMetadata(),
         EVALUATION_DB: bindings.d1({
           name: `${workerName}-evaluations`,
+          ...(d1DatabaseId ? { id: d1DatabaseId } : {}),
         }),
         EVALUATION_ARTIFACTS: bindings.r2({
           name: `${workerName}-artifacts`,
