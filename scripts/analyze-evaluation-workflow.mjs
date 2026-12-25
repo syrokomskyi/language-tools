@@ -623,6 +623,15 @@ function analyzeArtifactLifecycle({
       ? {
           prefix: cachePrefix,
           ...summarize(cacheObjects),
+          classes: {
+            segments: summarize(cacheObjects.filter((object) => object.key.includes("/segments/"))),
+            chunkPacks: summarize(cacheObjects.filter((object) => object.key.includes("/chunks/"))),
+            other: summarize(
+              cacheObjects.filter(
+                (object) => !object.key.includes("/segments/") && !object.key.includes("/chunks/"),
+              ),
+            ),
+          },
         }
       : undefined,
     interpretation:
