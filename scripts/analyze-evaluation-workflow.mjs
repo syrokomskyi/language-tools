@@ -96,19 +96,29 @@ const summary = {
   baseline,
   container,
   artifactLifecycle,
-  rows: analyzeSteps.map((step) => ({
-    chunkIndex: step.chunkIndex,
-    start: step.start,
-    end: step.end,
-    durationSeconds: step.durationSeconds,
-    findings: step.findings,
-    cacheHits: step.cacheHits,
-    cacheMisses: step.cacheMisses,
-    attempts: step.attempts,
-    segmentCount: step.segmentCount,
-    charCount: step.charCount,
-    documentCount: step.documentCount,
-  })),
+  rows: analyzeSteps.map((step) => {
+    const inputChunk = inputModel?.chunkStats?.[step.chunkIndex];
+    return {
+      chunkIndex: step.chunkIndex,
+      start: step.start,
+      end: step.end,
+      durationSeconds: step.durationSeconds,
+      findings: step.findings,
+      cacheHits: step.cacheHits,
+      cacheMisses: step.cacheMisses,
+      distinctKeys: inputChunk?.distinctKeys,
+      idealFirstMisses: inputChunk?.firstUniqueKeys,
+      idealFirstChars: inputChunk?.firstUniqueChars,
+      missOverhead:
+        inputChunk?.firstUniqueKeys === undefined || step.cacheMisses === undefined
+          ? undefined
+          : step.cacheMisses - inputChunk.firstUniqueKeys,
+      attempts: step.attempts,
+      segmentCount: step.segmentCount,
+      charCount: step.charCount,
+      documentCount: step.documentCount,
+    };
+  }),
 };
 
 mkdirSync(dirname(options.output), { recursive: true });
@@ -459,6 +469,12 @@ function analyzeInputModel(path) {
     distinctLookupsByChunk.push(keysInChunk.size);
   });
 
+  const firstUniqueByChunk = chunks.map(() => ({ keys: 0, chars: 0 }));
+  for (const first of firstByKey.values()) {
+    firstUniqueByChunk[first.chunkIndex].keys += 1;
+    firstUniqueByChunk[first.chunkIndex].chars += first.chars;
+  }
+
   let samePairExtraKeys = 0;
   let samePairExtraChars = 0;
   for (const [key, first] of firstByKey) {
@@ -488,6 +504,12 @@ function analyzeInputModel(path) {
     distinctAnalyzedKeyChunkLookups: distinctLookupsByChunk.reduce((sum, count) => sum + count, 0),
     repeatedKeyCount: [...occurrencesByKey.values()].filter((count) => count > 1).length,
     multiChunkKeyCount: [...chunksByKey.values()].filter((entries) => entries.size > 1).length,
+    chunkStats: distinctLookupsByChunk.map((distinctKeys, chunkIndex) => ({
+      chunkIndex,
+      distinctKeys,
+      firstUniqueKeys: firstUniqueByChunk[chunkIndex].keys,
+      firstUniqueChars: firstUniqueByChunk[chunkIndex].chars,
+    })),
   };
 }
 
