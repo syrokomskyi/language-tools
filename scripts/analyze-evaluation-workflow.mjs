@@ -12,12 +12,13 @@ const CHUNK_MAX_CHARS = 64_000;
 const options = parseArgs(process.argv.slice(2));
 if (!options.evaluationId || !options.output) {
   console.error(
-    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>] [--artifact-bucket-name <name>] [--cache-prefix <r2-prefix>]",
+    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>] [--artifact-bucket-name <name>] [--cache-prefix <r2-prefix>] [--d1-database-id <id>]",
   );
   process.exit(2);
 }
 
 const workflowName = options.workflowName ?? "language-tools-dev-evaluations";
+const d1DatabaseId = options.d1DatabaseId ?? "3bc2a380-1801-45b2-9281-5fdacb8e0f59";
 const workflowRaw = options.workflowJson
   ? readFileSync(options.workflowJson, "utf8")
   : cfRaw([
@@ -77,7 +78,13 @@ const container = options.containerApplicationId
   ? analyzeContainerInstances(options.containerApplicationId, execution)
   : undefined;
 const artifactLifecycle = options.artifactBucketName
-  ? analyzeArtifactLifecycle(options.artifactBucketName, options.evaluationId, options.cachePrefix)
+  ? analyzeArtifactLifecycle({
+      bucketName: options.artifactBucketName,
+      evaluationId: options.evaluationId,
+      cachePrefix: options.cachePrefix,
+      managedInputArtifactId: preparationOutput?.managedInputArtifactId,
+      d1DatabaseId,
+    })
   : undefined;
 
 const summary = {
@@ -390,7 +397,13 @@ function analyzeContainerInstances(applicationId, execution) {
   };
 }
 
-function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
+function analyzeArtifactLifecycle({
+  bucketName,
+  evaluationId,
+  cachePrefix,
+  managedInputArtifactId,
+  d1DatabaseId,
+}) {
   const list = (prefix) => {
     const allRows = [];
     let startAfter;
@@ -428,6 +441,13 @@ function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
   };
   const inputObjects = list(`input/evaluations/${evaluationId}/`);
   const chunkResultObjects = list(`results/evaluations/${evaluationId}/chunks/`);
+  const managedArtifactKey = managedInputArtifactId
+    ? `input/artifacts/${managedInputArtifactId}.encrypted.json`
+    : undefined;
+  const managedArtifactObjects = managedArtifactKey ? list(managedArtifactKey) : [];
+  const managedArtifactRow = managedInputArtifactId
+    ? readInputArtifactRow(d1DatabaseId, managedInputArtifactId)
+    : undefined;
   const finalEvidenceKey = `results/evaluations/${evaluationId}.json`;
   const finalEvidenceObjects = list(finalEvidenceKey).filter(
     (object) => object.key === finalEvidenceKey,
@@ -443,6 +463,19 @@ function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
     capturedAt: new Date().toISOString(),
     ephemeralInputObjects: summarize(inputObjects),
     ephemeralChunkResultObjects: summarize(chunkResultObjects),
+    managedInputArtifact: managedInputArtifactId
+      ? {
+          artifactId: managedInputArtifactId,
+          key: managedArtifactKey,
+          remainingObjects: summarize(managedArtifactObjects),
+          d1Row: managedArtifactRow,
+          lifecycleValid:
+            managedArtifactObjects.length === 0 &&
+            managedArtifactRow?.status === "consumed" &&
+            managedArtifactRow?.consumed_evaluation_id === evaluationId &&
+            typeof managedArtifactRow?.deleted_at === "string",
+        }
+      : undefined,
     finalEvidence: {
       key: finalEvidenceKey,
       exists: finalEvidenceObjects.length === 1,
@@ -457,10 +490,25 @@ function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
         }
       : undefined,
     interpretation:
-      inputObjects.length === 0 && chunkResultObjects.length === 0
-        ? "ephemeral evaluation input and chunk-result objects are absent after workflow completion"
+      inputObjects.length === 0 &&
+      chunkResultObjects.length === 0 &&
+      managedArtifactObjects.length === 0
+        ? "ephemeral evaluation input, managed input-artifact, and chunk-result objects are absent after workflow completion"
         : "ephemeral evaluation objects remain; inspect retention/failure lifecycle before treating cleanup as proven",
   };
+}
+
+function readInputArtifactRow(databaseId, artifactId) {
+  if (!/^inb_[0-9a-f-]{36}$/.test(artifactId)) {
+    throw new Error(`unexpected managed input artifact id shape: ${artifactId}`);
+  }
+  const batch = [
+    {
+      sql: `SELECT artifact_id,status,consumed_evaluation_id,deleted_at,expires_at,bundle_digest FROM evaluation_input_artifacts WHERE artifact_id = '${artifactId}'`,
+    },
+  ];
+  const data = JSON.parse(cfRaw(["d1", "query", databaseId, "--batch", JSON.stringify(batch)]));
+  return (Array.isArray(data) ? data[0]?.results : undefined)?.[0];
 }
 
 function analyzeInputModel(path, rows = []) {
