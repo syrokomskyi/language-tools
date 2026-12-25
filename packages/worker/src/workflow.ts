@@ -130,7 +130,7 @@ function classifyWorkflowError(error: unknown): {
   if (error instanceof Error) {
     return {
       code: "evaluation_failed",
-      message: error.message.slice(0, 512),
+      message: "Evaluation workflow failed without a typed error.",
       retryable: true,
     };
   }

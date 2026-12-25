@@ -1,0 +1,100 @@
+import { ensureEvaluationSchema } from "./evaluation-store.js";
+
+const DAY_MS = 24 * 60 * 60 * 1_000;
+export const INPUT_ARTIFACT_RETENTION_MS = DAY_MS;
+export const RESULT_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
+
+export type EvaluationRetentionCleanupSummary = {
+  staleJobsFailed: number;
+  inputArtifactsDeleted: number;
+  resultArtifactsDeleted: number;
+  jobRowsDeleted: number;
+};
+
+export async function cleanupEvaluationRetention(
+  env: Env,
+  now = new Date(),
+): Promise<EvaluationRetentionCleanupSummary> {
+  const nowMs = now.getTime();
+  const inputCutoffMs = nowMs - INPUT_ARTIFACT_RETENTION_MS;
+  const resultCutoffMs = nowMs - RESULT_ARTIFACT_RETENTION_MS;
+  const metadataCutoffIso = new Date(resultCutoffMs).toISOString();
+
+  const staleJobsFailed = await failStaleActiveJobs(
+    env,
+    new Date(inputCutoffMs).toISOString(),
+    now.toISOString(),
+  );
+  const inputArtifactsDeleted = await deleteExpiredObjects(
+    env,
+    "input/evaluations/",
+    inputCutoffMs,
+  );
+  const resultArtifactsDeleted = await deleteExpiredObjects(
+    env,
+    "results/evaluations/",
+    resultCutoffMs,
+  );
+  const jobRowsDeleted = await deleteExpiredJobRows(env, metadataCutoffIso);
+
+  return {
+    staleJobsFailed,
+    inputArtifactsDeleted,
+    resultArtifactsDeleted,
+    jobRowsDeleted,
+  };
+}
+
+async function failStaleActiveJobs(
+  env: Env,
+  activeCutoffIso: string,
+  completedAtIso: string,
+): Promise<number> {
+  await ensureEvaluationSchema(env);
+  const result = await env.EVALUATION_DB.prepare(
+    `UPDATE evaluations
+       SET status = 'failed',
+           completed_at = ?,
+           error_code = 'evaluation_timeout',
+           error_message = 'Evaluation did not complete within the bounded active-processing window.'
+       WHERE status IN ('queued', 'running') AND created_at < ?`,
+  )
+    .bind(completedAtIso, activeCutoffIso)
+    .run();
+  return Number(result.meta.changes ?? 0);
+}
+
+async function deleteExpiredJobRows(env: Env, metadataCutoffIso: string): Promise<number> {
+  await ensureEvaluationSchema(env);
+  const result = await env.EVALUATION_DB.prepare(
+    `DELETE FROM evaluations
+     WHERE (completed_at IS NOT NULL AND completed_at < ?)
+        OR (completed_at IS NULL AND created_at < ?)`,
+  )
+    .bind(metadataCutoffIso, metadataCutoffIso)
+    .run();
+  return Number(result.meta.changes ?? 0);
+}
+
+async function deleteExpiredObjects(env: Env, prefix: string, cutoffMs: number): Promise<number> {
+  let deleted = 0;
+  let cursor: string | undefined;
+
+  do {
+    const listed = await env.EVALUATION_ARTIFACTS.list({
+      prefix,
+      cursor,
+      limit: 1_000,
+    });
+    const keys = listed.objects
+      .filter((object) => object.uploaded.getTime() < cutoffMs)
+      .map((object) => object.key);
+    if (keys.length > 0) {
+      await env.EVALUATION_ARTIFACTS.delete(keys);
+      deleted += keys.length;
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+
+  return deleted;
+}

@@ -156,7 +156,7 @@ export async function findEvaluationJobByIdempotency(
 export async function markEvaluationRunning(env: Env, evaluationId: string): Promise<void> {
   await ensureEvaluationSchema(env);
   await env.EVALUATION_DB.prepare(
-    `UPDATE evaluations SET status = 'running', started_at = ? WHERE evaluation_id = ?`,
+    `UPDATE evaluations SET status = 'running', started_at = ? WHERE evaluation_id = ? AND status = 'queued'`,
   )
     .bind(new Date().toISOString(), evaluationId)
     .run();
@@ -172,7 +172,7 @@ export async function markEvaluationSucceeded(options: {
   await options.env.EVALUATION_DB.prepare(
     `UPDATE evaluations
        SET status = 'succeeded', completed_at = ?, evidence_ref = ?, verdict_json = ?, error_code = NULL, error_message = NULL
-       WHERE evaluation_id = ?`,
+       WHERE evaluation_id = ? AND status IN ('queued', 'running')`,
   )
     .bind(new Date().toISOString(), options.evidenceRef, options.verdictJson, options.evaluationId)
     .run();
@@ -188,7 +188,7 @@ export async function markEvaluationFailed(options: {
   await options.env.EVALUATION_DB.prepare(
     `UPDATE evaluations
        SET status = 'failed', completed_at = ?, error_code = ?, error_message = ?
-       WHERE evaluation_id = ?`,
+       WHERE evaluation_id = ? AND status IN ('queued', 'running')`,
   )
     .bind(
       new Date().toISOString(),

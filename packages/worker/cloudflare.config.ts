@@ -1,5 +1,5 @@
 import process from "node:process";
-import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
       entrypoint,
       compatibilityDate: "2026-12-22",
       domains: [hostname],
+      triggers: [triggers.scheduled({ schedule: "17 3 * * *" })],
       workersDev: false,
       previewUrls: false,
       env: {

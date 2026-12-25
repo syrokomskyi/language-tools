@@ -12,6 +12,7 @@ import { capabilitiesDocument } from "./lib/capabilities.js";
 import { executeCheck, parseCheckRequest } from "./lib/check.js";
 import { canonicalJson, encryptInputText, sha256Hex } from "./lib/evaluation-crypto.js";
 import { parseEvaluationCreateRequest } from "./lib/evaluation-engine.js";
+import { cleanupEvaluationRetention } from "./lib/evaluation-retention.js";
 import {
   deleteArtifact,
   findEvaluationJobByIdempotency,
@@ -47,6 +48,14 @@ export default {
       console.error("Unhandled Language Tools request failure", { traceId });
       return internalErrorResponse(traceId);
     }
+  },
+
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      cleanupEvaluationRetention(env).catch(() => {
+        console.error("Evaluation retention cleanup failed");
+      }),
+    );
   },
 } satisfies ExportedHandler<Env>;
 
