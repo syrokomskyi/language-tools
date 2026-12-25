@@ -24,6 +24,7 @@ Implemented in the current isolated-dev slice:
 - encrypted ephemeral evaluation input artifacts, D1 lifecycle metadata, Workflow execution, and application-immutable R2 evidence artifacts;
 - editorial policy suppression, coverage policy enforcement, baseline diffing, deterministic digests, tenant-scoped finding fingerprints, and fail-closed mechanical verdicts;
 - idempotent asynchronous creation, exact consumer-scoped evaluation lookup checks, and scheduled input/evidence retention cleanup;
+- initial backend-aware admission controls: platform-serialized asynchronous evaluations, atomic tenant/global inflight-create caps, typed retryable `429 rate_limited` admission rejection, reservation/input cleanup on rejection, fail-fast typed interactive backend saturation, bounded evaluation retry for transient backend saturation, and retention protection for active queued evaluations;
 - chunked asynchronous execution for corpora up to the typed v1 evaluation caps;
 - tenant-scoped encrypted segment-atomic cache artifacts with immutable write-once R2 keys, HMAC-scoped cache identity, AEAD-protected findings, and cache hit/miss/write/invalid-artifact evidence;
 - representative isolated-dev full-corpus cold/warm asynchronous measurements over 28,340 segments, including exact cold-cache scheduling counters, exact cold/warm semantic-evidence equality for the measured revision, warm zero-container/non-wake evidence, artifact cleanup verification, and marginal usage/cost arithmetic;
@@ -39,7 +40,6 @@ Implemented in the current isolated-dev slice:
 
 Not implemented yet:
 
-- backend-aware admission, queueing, and rate controls for concurrent full evaluations plus interactive checks;
 - semantic release diffing;
 - production Access application/service-token provisioning;
 - production Worker/Container/DNS deployment;
@@ -101,7 +101,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, and `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence, and `docs/evidence/artifact-input-bundles-2026-12-25.md` for artifact/reference input-transport evidence and remaining gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence, `docs/evidence/artifact-input-bundles-2026-12-25.md` for artifact/reference input-transport evidence, and `docs/evidence/backend-admission-2026-12-25.md` for admission/serialization evidence and remaining rate-policy gaps.
 
 Container evidence build:
 
@@ -141,6 +141,18 @@ node scripts/run-evaluation-measurement.mjs \
 ```
 
 Use a distinct measurement tenant namespace when a cold-cache measurement must not reuse cache artifacts populated by earlier samples. For the warm-cache measurement, repeat the same corpus/policy/baseline/input bundle against that same tenant but generate a distinct idempotency key; reusing the cold key would intentionally replay the already-created evaluation instead of measuring a second execution. The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. `--transport inline` retains the compatibility path in which the typed bundle is embedded in `POST /v1/evaluations`; `--transport artifact` first posts the bundle to `POST /v1/evaluation-input-artifacts` and then creates the evaluation with only the returned artifact id and canonical bundle digest. Input artifacts are encrypted, expire after one day, and are single-use: workflow preparation consumes and deletes the sealed object. Repeating the same evaluation creation with the same idempotency key still returns the original evaluation, but deliberately reusing a consumed artifact reference for a new evaluation fails closed. The runner does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
+
+A bounded admission/serialization probe can be run against local or isolated-dev deployments:
+
+```sh
+node scripts/probe-evaluation-admission.mjs \
+  --base-url https://dev.language.warpgogol.com \
+  --output artifacts/measurements/admission-probe.json \
+  --tenant <measurement-tenant> \
+  --timeout-minutes 8
+```
+
+The probe creates real asynchronous evaluations, intentionally exceeds the initial tenant inflight cap, verifies exact idempotent replay and artifact-reservation release, and then sends an interactive `/v1/check` burst that is expected to include typed fail-fast backend-saturation `429` responses. It consumes container/backend resources. The local Workflow emulator does not enforce the deployed per-Workflow concurrency limit, so local overlap is an emulator limitation; serialization evidence must come from the isolated-dev or production Workflow runtime.
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
 
