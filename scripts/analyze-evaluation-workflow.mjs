@@ -849,6 +849,7 @@ function analyzeBaseline(path, execution, inputModel, scheduling) {
     baselineDurationByChunk,
     baselineSpanSeconds: baselineExecution.spanSeconds,
     actualLanes: scheduling?.lanes,
+    actualLanesDirectlyAvailable: scheduling?.metadataDirectlyAvailable,
   });
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
@@ -886,6 +887,7 @@ function compareStaticSchedulingAlgorithms({
   baselineDurationByChunk,
   baselineSpanSeconds,
   actualLanes,
+  actualLanesDirectlyAvailable,
 }) {
   if (!Array.isArray(chunkStats) || chunkStats.length === 0) {
     return undefined;
@@ -968,10 +970,15 @@ function compareStaticSchedulingAlgorithms({
   };
   return {
     variants,
-    currentAssignmentMatchesGreedyCharLpt: laneAssignmentsEqual(
-      actualLanes?.map((lane) => lane.chunkIndexes ?? []),
-      greedyCharLpt,
-    ),
+    currentAssignmentMatchesGreedyCharLpt: actualLanesDirectlyAvailable
+      ? laneAssignmentsEqual(
+          actualLanes?.map((lane) => lane.chunkIndexes ?? []),
+          greedyCharLpt,
+        )
+      : undefined,
+    currentAssignmentComparisonNote: actualLanesDirectlyAvailable
+      ? undefined
+      : "Direct scheduling metadata was unavailable, so the recomputed assignment is not used as circular evidence for this comparison.",
     note: "Static what-if replay uses archived fixed-wave chunk durations for every ordering. It excludes order-dependent cold-start/cache effects, so it explains algorithm choice but is not measured proof. oracleDurationLpt uses perfect duration information unavailable to the production scheduler and is a reference point, not an implementable algorithm.",
   };
 }
