@@ -64,7 +64,7 @@ const execution = analyzeExecution(analyzeSteps, schedulingParallelism);
 const inputModel = options.input ? analyzeInputModel(options.input) : undefined;
 const scheduling = analyzeScheduling(workflow.output?.scheduling, analyzeSteps, execution);
 const baseline = options.baselineAnalysis
-  ? analyzeBaseline(options.baselineAnalysis, execution, inputModel)
+  ? analyzeBaseline(options.baselineAnalysis, execution, inputModel, scheduling)
   : undefined;
 const container = options.containerApplicationId
   ? analyzeContainerInstances(options.containerApplicationId, execution)
@@ -283,6 +283,7 @@ function analyzeScheduling(outputScheduling, rows, execution) {
       estimatedChars: lane.estimatedChars,
       segmentCount: lane.segmentCount,
       chunks: lane.chunkIndexes?.length ?? 0,
+      chunkIndexes: lane.chunkIndexes ?? [],
       firstChunkIndexes: (lane.chunkIndexes ?? []).slice(0, 8),
       workSeconds: round(laneSteps.reduce((sum, row) => sum + row.durationSeconds, 0)),
       firstStart: laneSteps[0]?.start,
@@ -513,7 +514,7 @@ function analyzeInputModel(path) {
   };
 }
 
-function analyzeBaseline(path, execution, inputModel) {
+function analyzeBaseline(path, execution, inputModel, scheduling) {
   if (!existsSync(path)) {
     throw new Error(`baseline analysis does not exist: ${path}`);
   }
@@ -549,6 +550,40 @@ function analyzeBaseline(path, execution, inputModel) {
     throw new Error("baseline analysis has neither rows, pairBarrier, nor execution data");
   }
   const baselineMisses = baseline.totals?.cacheMisses ?? baseline.execution?.totals?.cacheMisses;
+  const baselineDurationByChunk = new Map(
+    baselineRows
+      .map((row) => [row.chunkIndex, row.durationSeconds])
+      .filter(([index]) => index !== undefined),
+  );
+  const predictedLanes = scheduling?.lanes?.map((lane) => {
+    const laneChunkIndexes = lane.chunkIndexes ?? lane.firstChunkIndexes ?? [];
+    const durations = laneChunkIndexes
+      .map((chunkIndex) => baselineDurationByChunk.get(chunkIndex))
+      .filter((duration) => typeof duration === "number");
+    return {
+      laneIndex: lane.laneIndex,
+      chunks: durations.length,
+      missingBaselineDurations: laneChunkIndexes.length - durations.length,
+      baselineWorkSeconds: round(durations.reduce((sum, duration) => sum + duration, 0)),
+    };
+  });
+  const predictedMakespanSeconds = predictedLanes?.length
+    ? Math.max(...predictedLanes.map((lane) => lane.baselineWorkSeconds))
+    : undefined;
+  const predictedWorkSeconds = predictedLanes?.length
+    ? predictedLanes.reduce((sum, lane) => sum + lane.baselineWorkSeconds, 0)
+    : undefined;
+  const predictedLaneExecution = predictedLanes?.length
+    ? {
+        lanes: predictedLanes,
+        makespanSeconds: round(predictedMakespanSeconds),
+        slotUtilization:
+          predictedMakespanSeconds > 0
+            ? round(predictedWorkSeconds / (predictedMakespanSeconds * 2), 6)
+            : undefined,
+        note: "Static replay of fixed-wave baseline chunk durations across the new deterministic LPT lane assignment; this is a prediction input, not measured proof.",
+      }
+    : undefined;
   return {
     inputSha256: `sha256:${sha256Hex(bytes)}`,
     evaluationId: baseline.target?.evaluationId,
@@ -557,6 +592,7 @@ function analyzeBaseline(path, execution, inputModel) {
     execution: baselineExecution,
     measuredExecution,
     pairBarrier: baseline.pairBarrier,
+    predictedLaneExecution,
     totals: baseline.totals,
     comparison: {
       spanSecondsDelta: round(execution.spanSeconds - baselineExecution.spanSeconds),
