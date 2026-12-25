@@ -139,7 +139,11 @@ export class LanguageToolBackend extends DurableObject<Env> {
     if (!container.running) {
       container.start({
         image: container.images.base,
-        instance: "standard-2",
+        instance: {
+          vcpu: MAX_CONCURRENT_BACKEND_REQUESTS,
+          memoryMib: 6 * 1024,
+          diskMb: 12_000,
+        },
         enableInternet: false,
         env: {
           LANGTOOL_XMS: "512m",
