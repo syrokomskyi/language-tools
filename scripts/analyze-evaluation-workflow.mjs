@@ -70,7 +70,13 @@ for (const step of analyzeSteps) {
 const schedulingParallelism = workflow.output?.scheduling?.parallelism ?? 2;
 const execution = analyzeExecution(analyzeSteps, schedulingParallelism);
 const inputModel = options.input ? analyzeInputModel(options.input, analyzeSteps) : undefined;
-const scheduling = analyzeScheduling(workflow.output?.scheduling, analyzeSteps, execution);
+const scheduling = analyzeScheduling(
+  workflow.output?.scheduling,
+  analyzeSteps,
+  execution,
+  inputModel,
+  workflow.status,
+);
 const baseline = options.baselineAnalysis
   ? analyzeBaseline(options.baselineAnalysis, execution, inputModel, scheduling)
   : undefined;
@@ -278,8 +284,16 @@ function analyzeExecution(rows, parallelism = 2) {
   };
 }
 
-function analyzeScheduling(outputScheduling, rows, execution) {
-  if (!outputScheduling) {
+function analyzeScheduling(outputScheduling, rows, execution, inputModel, workflowStatus) {
+  const recomputedScheduling = inputModel?.chunkStats
+    ? recomputeSchedulingMetadata(inputModel.chunkStats, 2)
+    : undefined;
+  const scheduling =
+    outputScheduling ??
+    (workflowStatus === "complete" || workflowStatus === "succeeded"
+      ? recomputedScheduling
+      : undefined);
+  if (!scheduling) {
     return {
       status: "missing",
       valid: false,
@@ -287,7 +301,16 @@ function analyzeScheduling(outputScheduling, rows, execution) {
     };
   }
   const failures = [];
-  const lanes = Array.isArray(outputScheduling.lanes) ? outputScheduling.lanes : [];
+  const lanes = Array.isArray(scheduling.lanes) ? scheduling.lanes : [];
+  if (outputScheduling && recomputedScheduling) {
+    const actualAssignment = canonicalSchedulingAssignment(outputScheduling);
+    const expectedAssignment = canonicalSchedulingAssignment(recomputedScheduling);
+    if (actualAssignment !== expectedAssignment) {
+      failures.push(
+        "workflow scheduling metadata does not match independently recomputed greedy-char-lpt-v1 assignment",
+      );
+    }
+  }
   const assigned = new Map();
   for (const lane of lanes) {
     for (const [position, chunkIndex] of (lane.chunkIndexes ?? []).entries()) {
@@ -348,13 +371,69 @@ function analyzeScheduling(outputScheduling, rows, execution) {
     );
   }
   return {
-    status: "present",
+    status: outputScheduling ? "present" : "recomputed",
+    metadataDirectlyAvailable: Boolean(outputScheduling),
+    metadataSource: outputScheduling
+      ? "workflow-output"
+      : "independently recomputed from exact chunk metadata because workflow output scheduling was unavailable",
     valid: failures.length === 0,
     failures,
-    algorithm: outputScheduling.algorithm,
-    parallelism: outputScheduling.parallelism,
+    algorithm: scheduling.algorithm,
+    parallelism: scheduling.parallelism,
     lanes: laneRows,
+    note: outputScheduling
+      ? undefined
+      : "Cloudflare Workflow instance output may omit or truncate large final output in the control-plane API. Recomputed metadata validates deterministic lane ordering from exact input chunk counts; it is not evidence that the final output field itself was retrievable.",
   };
+}
+
+function recomputeSchedulingMetadata(chunkStats, parallelism) {
+  const ordered = chunkStats
+    .map((chunk) => ({
+      index: chunk.chunkIndex,
+      charCount: chunk.charCount,
+      segmentCount: chunk.segmentCount,
+    }))
+    .sort(
+      (left, right) =>
+        right.charCount - left.charCount ||
+        right.segmentCount - left.segmentCount ||
+        left.index - right.index,
+    );
+  const laneCount = Math.min(parallelism, ordered.length);
+  const lanes = Array.from({ length: laneCount }, (_, laneIndex) => ({
+    laneIndex,
+    estimatedChars: 0,
+    segmentCount: 0,
+    chunkIndexes: [],
+  }));
+  for (const chunk of ordered) {
+    let selected = lanes[0];
+    for (const lane of lanes.slice(1)) {
+      if (lane.estimatedChars < selected.estimatedChars) {
+        selected = lane;
+      }
+    }
+    selected.chunkIndexes.push(chunk.index);
+    selected.estimatedChars += chunk.charCount;
+    selected.segmentCount += chunk.segmentCount;
+  }
+  return {
+    algorithm: "greedy-char-lpt-v1",
+    parallelism,
+    lanes,
+  };
+}
+
+function canonicalSchedulingAssignment(scheduling) {
+  return JSON.stringify(
+    (scheduling.lanes ?? []).map((lane) => [
+      lane.laneIndex,
+      lane.estimatedChars,
+      lane.segmentCount,
+      lane.chunkIndexes ?? [],
+    ]),
+  );
 }
 
 function analyzeContainerInstances(applicationId, execution) {
