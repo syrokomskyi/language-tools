@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const workerDir = join(root, "packages/worker");
 const provisioningDir = join(root, "artifacts", "provisioning");
 const secretEnvPath = join(provisioningDir, "dev-service-token.env");
+const workerSecretsPath = join(provisioningDir, "dev-worker-secrets.env");
 const statePath = join(provisioningDir, "dev-access-state.json");
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const ROTATION_GRACE_MS = 60 * 60 * 1000;
@@ -79,6 +81,7 @@ async function main() {
   const tokenOutcome = await ensureServiceToken({ rotateSecret, reconcile });
   const policyOutcome = ensurePolicy(tokenOutcome.token, { reconcile });
   const appOutcome = ensureApplication(policyOutcome.policy, { reconcile });
+  const workerSecretsOutcome = await ensureWorkerSecrets();
 
   await mkdir(provisioningDir, { recursive: true });
   const state = {
@@ -100,7 +103,7 @@ async function main() {
 
   const deployOutcome = noDeploy
     ? { status: "skipped", reason: "--no-deploy" }
-    : deployDevWorker({ teamDomain, aud: appOutcome.application.aud });
+    : deployDevWorker({ teamDomain, aud: appOutcome.application.aud, workerSecretsOutcome });
   const verification = noDeploy
     ? { status: "not-run", reason: "--no-deploy" }
     : deployOutcome.status !== "deployed"
@@ -135,10 +138,12 @@ async function main() {
       serviceToken: tokenOutcome.change,
       policy: policyOutcome.change,
       application: appOutcome.change,
+      workerSecrets: workerSecretsOutcome.change,
     },
     deployment: deployOutcome,
     verification,
     rotationCompletion,
+    workerSecrets: publicWorkerSecretsFacts(workerSecretsOutcome),
     warnings: tokenOutcome.warnings,
   });
 }
@@ -167,12 +172,13 @@ function desiredPlan() {
     },
     application: applicationBody(policyIdPlaceholder),
     deployment: {
-      command: "cf deploy --mode development",
+      command: "cf deploy --mode development --secrets-file <gitignored dev-worker-secrets.env>",
       workerName: config.workerName,
       environmentInputs: [
         "LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN=<Zero Trust auth domain>",
         "LANGUAGE_TOOLS_ACCESS_POLICY_AUD=<Access application AUD>",
       ],
+      secrets: ["LANGUAGE_TOOLS_INPUT_KEK=v1.<random 32-byte base64 key; local artifact only>"],
     },
     safety: {
       defaultMode: "dry-run",
@@ -553,10 +559,20 @@ function normalizeRuleList(rules) {
   });
 }
 
-function deployDevWorker({ teamDomain, aud }) {
+function deployDevWorker({ teamDomain, aud, workerSecretsOutcome }) {
   const result = spawnSync(
     pnpm,
-    ["--dir", workerDir, "exec", "cf", "deploy", "--mode", "development"],
+    [
+      "--dir",
+      workerDir,
+      "exec",
+      "cf",
+      "deploy",
+      "--mode",
+      "development",
+      "--secrets-file",
+      workerSecretsOutcome.path,
+    ],
     {
       cwd: root,
       env: {
@@ -572,6 +588,46 @@ function deployDevWorker({ teamDomain, aud }) {
     status: result.status === 0 ? "deployed" : "error",
     exitCode: result.status,
     outputTail: redact(`${result.stdout}\n${result.stderr}`.split("\n").slice(-30).join("\n")),
+  };
+}
+
+async function ensureWorkerSecrets() {
+  const existing = await readFile(workerSecretsPath, "utf8").catch(() => undefined);
+  const match = existing?.match(/^LANGUAGE_TOOLS_INPUT_KEK=(v1\.[A-Za-z0-9+/=]{40,})$/m);
+  if (match) {
+    return {
+      status: "reused",
+      change: "reused-existing-local-input-kek-artifact",
+      path: workerSecretsPath,
+      keyVersion: "v1",
+    };
+  }
+
+  const content = [
+    "# Worker runtime secrets for isolated development. Never commit or copy into source files.",
+    `LANGUAGE_TOOLS_INPUT_KEK=v1.${randomBytes(32).toString("base64")}`,
+    "",
+  ].join("\n");
+  await mkdir(provisioningDir, { recursive: true });
+  await writeFile(workerSecretsPath, content, { mode: 0o600 });
+  await chmod(workerSecretsPath, 0o600);
+  return {
+    status: "generated",
+    change: "generated-new-local-input-kek-artifact",
+    path: workerSecretsPath,
+    keyVersion: "v1",
+  };
+}
+
+function publicWorkerSecretsFacts(outcome) {
+  return {
+    inputKek: {
+      status: outcome.status,
+      path: outcome.path,
+      keyVersion: outcome.keyVersion,
+      mode: "0600",
+      deploymentUpload: "cf deploy --secrets-file",
+    },
   };
 }
 
@@ -773,5 +829,7 @@ function printResult(value) {
 }
 
 function redact(text) {
-  return String(text).replace(/cfast_[A-Za-z0-9]{40}[A-Za-z0-9]{8}/g, "cfast_REDACTED");
+  return String(text)
+    .replace(/cfast_[A-Za-z0-9]{40}[A-Za-z0-9]{8}/g, "cfast_REDACTED")
+    .replace(/v1\.[A-Za-z0-9+/=]{40,}/g, "v1.REDACTED");
 }
