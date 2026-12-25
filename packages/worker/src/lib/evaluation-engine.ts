@@ -275,7 +275,17 @@ export async function buildEvaluationEvidence(options: {
   }
 
   if (findings.length > EVALUATION_LIMITS.maxFindings) {
-    throw new Error("evaluation finding volume exceeds the typed evidence limit");
+    throw serviceError(
+      413,
+      "payload_too_large",
+      "Evaluation finding volume exceeds the typed evidence limit.",
+      false,
+      {
+        limit: "maxFindings",
+        max: EVALUATION_LIMITS.maxFindings,
+        actual: findings.length,
+      },
+    );
   }
 
   const baselineDiff = diffBaseline(options.control.baseline, findings);

@@ -7,6 +7,7 @@ import {
 } from "@warpgogol/language-tools";
 import {
   analyzeEvaluationBundle,
+  buildEvaluationEvidence,
   parseEvaluationCreateRequest,
 } from "../src/lib/evaluation-engine.js";
 
@@ -275,5 +276,90 @@ describe("analyzeEvaluationBundle", () => {
       checked: false,
     });
     expect(evidence.verdict.status).toBe("fail-closed");
+  });
+});
+
+describe("buildEvaluationEvidence", () => {
+  it("fails closed with a typed error when finding volume exceeds the evidence limit", async () => {
+    const digest = `sha256:${"0".repeat(64)}`;
+    const bundle = validBundle();
+    const control: Parameters<typeof buildEvaluationEvidence>[0]["control"] = {
+      schema: "language-tools/evaluation-input-control@1",
+      bundleRevision: bundle.bundleRevision,
+      tenantNamespace: bundle.tenantNamespace,
+      createdAt: bundle.createdAt,
+      corpusSchema: bundle.corpus.schema,
+      policy: bundle.policy,
+      baseline: bundle.baseline,
+      editorial: bundle.editorial,
+      inputDigests: {
+        bundle: digest,
+        corpus: digest,
+        policy: digest,
+        baseline: digest,
+      },
+      counts: {
+        documents: 1,
+        segments: 1,
+        chars: 1,
+      },
+      chunks: [
+        {
+          index: 0,
+          artifactKey: "test-input",
+          resultArtifactKey: "test-result",
+          digest,
+          documentCount: 1,
+          segmentCount: 1,
+          charCount: 1,
+        },
+      ],
+    };
+    const finding = {
+      documentId: "doc-1",
+      segmentId: "de-1",
+      lang: "de",
+      finding: {
+        fingerprint: "f",
+        rule: { id: "TEST_RULE" },
+        message: "test",
+        offset: 0,
+        length: 1,
+        matchedText: "d",
+        replacements: [],
+      },
+    };
+    const chunkResult: Parameters<typeof buildEvaluationEvidence>[0]["chunkResults"][number] = {
+      schema: "language-tools/evaluation-chunk-result@1",
+      chunkIndex: 0,
+      coverageFacts: [],
+      coverageViolations: [],
+      findings: Array.from({ length: EVALUATION_LIMITS.maxFindings + 1 }, () => finding),
+      suppressedFindings: 0,
+      cache: {
+        status: "disabled",
+        hits: 0,
+        misses: 0,
+        writeFailures: 0,
+        invalidArtifacts: 0,
+        lookupFailures: 0,
+        artifactIds: [],
+      },
+    };
+
+    await expect(
+      buildEvaluationEvidence({
+        evaluationId: "eval_test",
+        tenantNamespace: "warpgogol",
+        detailLevel: "minimal",
+        inputDigest: digest,
+        control,
+        chunkResults: [chunkResult],
+        productRevision: "test-revision",
+      }),
+    ).rejects.toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+    });
   });
 });
