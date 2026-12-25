@@ -48,7 +48,17 @@ type EvaluationRow = {
   workflow_instance_id: string;
 };
 
-export async function ensureEvaluationSchema(env: Env): Promise<void> {
+let evaluationSchemaReady: Promise<void> | undefined;
+
+export function ensureEvaluationSchema(env: Env): Promise<void> {
+  evaluationSchemaReady ??= createEvaluationSchema(env).catch((error) => {
+    evaluationSchemaReady = undefined;
+    throw error;
+  });
+  return evaluationSchemaReady;
+}
+
+async function createEvaluationSchema(env: Env): Promise<void> {
   await env.EVALUATION_DB.prepare(
     `CREATE TABLE IF NOT EXISTS evaluations (
       evaluation_id TEXT PRIMARY KEY,
