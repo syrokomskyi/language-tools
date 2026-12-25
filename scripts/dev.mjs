@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +15,8 @@ if (forwardedArgs.length > 0) {
   cfArgs.push("--", ...forwardedArgs);
 }
 
+ensureLocalInputKek();
+
 const child = spawn(pnpm, cfArgs, {
   cwd: root,
   env: {
@@ -22,6 +25,53 @@ const child = spawn(pnpm, cfArgs, {
   },
   stdio: "inherit",
 });
+
+function validInputKek(value) {
+  if (!value?.startsWith("v1.")) {
+    return false;
+  }
+  try {
+    return Buffer.from(value.slice(3), "base64").length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function ensureLocalInputKek() {
+  const devVarsPath = join(workerDir, ".dev.vars");
+  const fileExists = existsSync(devVarsPath);
+  const existing = fileExists ? readFileSync(devVarsPath, "utf8") : "";
+  const match = existing.match(/^LANGUAGE_TOOLS_INPUT_KEK=(\S+)\s*$/m);
+  if (match && validInputKek(match[1])) {
+    return;
+  }
+  if (match) {
+    throw new Error(
+      `${devVarsPath} contains malformed LANGUAGE_TOOLS_INPUT_KEK; fix or remove it deliberately instead of rotating encrypted local input state silently`,
+    );
+  }
+
+  const envValue = process.env.LANGUAGE_TOOLS_INPUT_KEK;
+  if (!fileExists && validInputKek(envValue)) {
+    return;
+  }
+
+  const value = validInputKek(envValue) ? envValue : `v1.${randomBytes(32).toString("base64")}`;
+  const line = `LANGUAGE_TOOLS_INPUT_KEK=${value}\n`;
+  if (fileExists) {
+    appendFileSync(
+      devVarsPath,
+      `${existing.endsWith("\n") || existing.length === 0 ? "" : "\n"}${line}`,
+      { mode: 0o600 },
+    );
+  } else {
+    writeFileSync(devVarsPath, `# Local-only Worker secrets. Never commit this file.\n${line}`, {
+      mode: 0o600,
+    });
+  }
+  chmodSync(devVarsPath, 0o600);
+  console.error("[dev] generated local-only LANGUAGE_TOOLS_INPUT_KEK in packages/worker/.dev.vars");
+}
 
 const mitigatedContainers = new Set();
 const sidecarMitigationEnabled = isSidecarMitigationEnabled();
