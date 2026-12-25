@@ -1,0 +1,518 @@
+import {
+  CAPABILITY_REVISION,
+  CONTRACT_VERSION,
+  LANGUAGETOOL_SERVER_VERSION,
+  type CheckRequest,
+  type Finding,
+} from "@warpgogol/language-tools";
+import { z } from "zod";
+import type { LanguageToolProxyResult } from "../durable-object.js";
+import {
+  canonicalJson,
+  hmacSha256Hex,
+  parseVersionedKeyBytes,
+  sha256Hex,
+} from "./evaluation-crypto.js";
+import { mapWithConcurrency } from "./concurrency.js";
+import {
+  bindCanonicalFinding,
+  languageToolRequestBody,
+  normalizeLanguageToolResponseCanonical,
+  type CanonicalFinding,
+  type LanguageToolBackendCode,
+} from "./languagetool.js";
+import { disposeRpcValue, withTimeout } from "./rpc.js";
+import { serviceError } from "./service-error.js";
+
+export const BACKEND_POOL_INSTANCE = "instance-0";
+const BACKEND_RPC_TIMEOUT_MS = 150_000;
+const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@1";
+const CACHE_KEY_SCHEMA = "language-tools/segment-cache-key@1";
+const NORMALIZED_TEXT_FORM = "unicode-identity-1";
+
+export type SegmentAnalysisInput = {
+  documentId: string;
+  segment: CheckRequest["segments"][number];
+  effectiveLang: string;
+  backendCode: LanguageToolBackendCode;
+};
+
+export type SegmentAnalysisOutput = {
+  input: SegmentAnalysisInput;
+  findings: Finding[];
+  cache: {
+    status: "hit" | "miss" | "disabled";
+    artifactId?: string;
+    writeFailed?: boolean;
+    invalidArtifact?: boolean;
+    lookupFailed?: boolean;
+  };
+  timings: {
+    backendMs: number;
+    totalMs: number;
+  };
+};
+
+type SegmentCacheDescriptor = {
+  artifactId: string;
+  cacheKeyDigest: string;
+  keyInputs: {
+    schema: typeof CACHE_KEY_SCHEMA;
+    tenantDigest: string;
+    lang: string;
+    backendCode: LanguageToolBackendCode;
+    contractVersion: string;
+    capabilityRevision: string;
+    profile: "proofread";
+    policyDigest: string;
+    segmentKind: string | null;
+    normalizedTextForm: typeof NORMALIZED_TEXT_FORM;
+    normalizedTextDigest: string;
+  };
+  objectKey: string;
+  tenantDigest: string;
+};
+
+const canonicalFindingSchema = z.strictObject({
+  rule: z.strictObject({
+    id: z.string().min(1),
+    category: z.string().optional(),
+  }),
+  message: z.string(),
+  issueType: z.string().optional(),
+  offset: z.number().int().nonnegative(),
+  length: z.number().int().nonnegative(),
+  matchedText: z.string(),
+  matchedTextTruncated: z.boolean().optional(),
+  matchedTextHash: z.string().regex(/^[a-f0-9]{64}$/),
+  replacements: z.array(z.string()),
+  provenance: z
+    .strictObject({
+      backend: z.literal("languagetool"),
+      serverVersion: z.string(),
+    })
+    .optional(),
+});
+
+const cacheArtifactSchema = z.strictObject({
+  schema: z.literal(CACHE_ARTIFACT_SCHEMA),
+  cacheKeyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  keyInputs: z.strictObject({
+    schema: z.literal(CACHE_KEY_SCHEMA),
+    tenantDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    lang: z.string().min(1),
+    backendCode: z.enum(["uk-UA", "de-DE", "ru-RU"]),
+    contractVersion: z.string().min(1),
+    capabilityRevision: z.string().min(1),
+    profile: z.literal("proofread"),
+    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    segmentKind: z.string().nullable(),
+    normalizedTextForm: z.literal(NORMALIZED_TEXT_FORM),
+    normalizedTextDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  analysis: z.strictObject({
+    backend: z.literal("languagetool"),
+    serverVersion: z.literal(LANGUAGETOOL_SERVER_VERSION),
+    findings: z.array(canonicalFindingSchema),
+  }),
+});
+
+export async function analyzeSegmentBatch(options: {
+  items: SegmentAnalysisInput[];
+  tenantScope: string;
+  ctx: ExecutionContext;
+  concurrency: number;
+  env?: Env;
+  cachePolicyDigest?: string;
+}): Promise<SegmentAnalysisOutput[]> {
+  const outputs = new Array<SegmentAnalysisOutput | undefined>(options.items.length);
+  const cache = options.env
+    ? createCacheContext({
+        env: options.env,
+        policyDigest: requiredCachePolicyDigest(options.cachePolicyDigest),
+      })
+    : undefined;
+
+  if (!cache) {
+    await mapWithConcurrency(options.items, options.concurrency, async (item, index) => {
+      const started = performance.now();
+      const direct = await analyzeCanonicalBackend({
+        item,
+        ctx: options.ctx,
+      });
+      outputs[index] = await bindOutput({
+        input: item,
+        canonicalFindings: direct.findings,
+        tenantScope: options.tenantScope,
+        cache: { status: "disabled" },
+        timings: {
+          backendMs: direct.backendMs,
+          totalMs: performance.now() - started,
+        },
+      });
+    });
+    return outputs.map(assertOutput);
+  }
+
+  const descriptors = await Promise.all(
+    options.items.map((item) =>
+      describeSegmentCacheKey({
+        item,
+        tenantScope: options.tenantScope,
+        keyBytes: cache.keyBytes,
+        policyDigest: cache.policyDigest,
+      }),
+    ),
+  );
+  const groups = new Map<string, { descriptor: SegmentCacheDescriptor; indexes: number[] }>();
+  descriptors.forEach((descriptor, index) => {
+    const existing = groups.get(descriptor.cacheKeyDigest);
+    if (existing) {
+      existing.indexes.push(index);
+    } else {
+      groups.set(descriptor.cacheKeyDigest, { descriptor, indexes: [index] });
+    }
+  });
+
+  const resolutions = new Map<
+    string,
+    {
+      canonicalFindings: CanonicalFinding[];
+      cache: SegmentAnalysisOutput["cache"];
+      backendMs: number;
+      totalMs: number;
+    }
+  >();
+  await mapWithConcurrency([...groups.values()], options.concurrency, async (group) => {
+    const first = options.items[group.indexes[0]];
+    const started = performance.now();
+    const cacheRead = await readValidCacheArtifact(options.env as Env, group.descriptor);
+    if (cacheRead.status === "hit") {
+      resolutions.set(group.descriptor.cacheKeyDigest, {
+        canonicalFindings: cacheRead.findings,
+        cache: { status: "hit", artifactId: group.descriptor.artifactId },
+        backendMs: 0,
+        totalMs: performance.now() - started,
+      });
+      return;
+    }
+
+    const invalidArtifact = cacheRead.status === "invalid";
+    const lookupFailed = cacheRead.status === "error";
+    const direct = await analyzeCanonicalBackend({
+      item: first,
+      ctx: options.ctx,
+    });
+    const write = await writeCacheArtifact({
+      env: options.env as Env,
+      descriptor: group.descriptor,
+      findings: direct.findings,
+    });
+    resolutions.set(group.descriptor.cacheKeyDigest, {
+      canonicalFindings: direct.findings,
+      cache: {
+        status: "miss",
+        artifactId: group.descriptor.artifactId,
+        ...(write.writeFailed ? { writeFailed: true } : {}),
+        ...(invalidArtifact ? { invalidArtifact: true } : {}),
+        ...(lookupFailed ? { lookupFailed: true } : {}),
+      },
+      backendMs: direct.backendMs,
+      totalMs: performance.now() - started,
+    });
+  });
+
+  await Promise.all(
+    options.items.map(async (item, index) => {
+      const descriptor = descriptors[index];
+      const resolution = resolutions.get(descriptor.cacheKeyDigest);
+      if (!resolution) {
+        throw new Error("segment cache resolution is missing");
+      }
+      const group = groups.get(descriptor.cacheKeyDigest);
+      const isDuplicateReuse = group ? group.indexes[0] !== index : false;
+      const totalStarted = performance.now();
+      outputs[index] = await bindOutput({
+        input: item,
+        canonicalFindings: resolution.canonicalFindings,
+        tenantScope: options.tenantScope,
+        cache: {
+          ...resolution.cache,
+          status: isDuplicateReuse ? "hit" : resolution.cache.status,
+        },
+        timings: {
+          backendMs: isDuplicateReuse ? 0 : resolution.backendMs,
+          totalMs: isDuplicateReuse ? performance.now() - totalStarted : resolution.totalMs,
+        },
+      });
+    }),
+  );
+
+  return outputs.map(assertOutput);
+}
+
+export async function analysisCachePolicyDigest(): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      schema: "language-tools/cache-policy-context@1",
+      profile: "proofread",
+      editorialPolicy: null,
+    }),
+  );
+}
+
+export const syncCachePolicyDigest = analysisCachePolicyDigest;
+
+async function analyzeCanonicalBackend(options: {
+  item: SegmentAnalysisInput;
+  ctx: ExecutionContext;
+}): Promise<{ findings: CanonicalFinding[]; backendMs: number }> {
+  const backendStarted = performance.now();
+  const payload = await callLanguageTool({
+    segment: options.item.segment,
+    backendCode: options.item.backendCode,
+    ctx: options.ctx,
+  });
+  const backendMs = performance.now() - backendStarted;
+  const findings = await normalizeLanguageToolResponseCanonical({
+    payload,
+    text: options.item.segment.text,
+  });
+  return { findings, backendMs };
+}
+
+async function bindOutput(options: {
+  input: SegmentAnalysisInput;
+  canonicalFindings: CanonicalFinding[];
+  tenantScope: string;
+  cache: SegmentAnalysisOutput["cache"];
+  timings: SegmentAnalysisOutput["timings"];
+}): Promise<SegmentAnalysisOutput> {
+  const findings = await Promise.all(
+    options.canonicalFindings.map((finding) =>
+      bindCanonicalFinding({
+        finding,
+        tenantScope: options.tenantScope,
+        documentId: options.input.documentId,
+        segmentId: options.input.segment.segmentId,
+      }),
+    ),
+  );
+  return {
+    input: options.input,
+    findings,
+    cache: options.cache,
+    timings: options.timings,
+  };
+}
+
+function createCacheContext(options: { env: Env; policyDigest: string }): {
+  keyBytes: Uint8Array<ArrayBuffer>;
+  policyDigest: string;
+} {
+  const material = options.env.LANGUAGE_TOOLS_CACHE_KEY;
+  if (!material) {
+    throw new Error(
+      "LANGUAGE_TOOLS_CACHE_KEY is required when the evaluation artifact cache is enabled",
+    );
+  }
+  return {
+    keyBytes: parseVersionedKeyBytes(material, "cache key"),
+    policyDigest: options.policyDigest,
+  };
+}
+
+function requiredCachePolicyDigest(value: string | undefined): string {
+  if (!value || !/^[a-f0-9]{64}$/.test(value)) {
+    throw new Error("a canonical sha256 policy digest is required for segment cache keys");
+  }
+  return value;
+}
+
+async function describeSegmentCacheKey(options: {
+  item: SegmentAnalysisInput;
+  tenantScope: string;
+  keyBytes: Uint8Array<ArrayBuffer>;
+  policyDigest: string;
+}): Promise<SegmentCacheDescriptor> {
+  const tenantDigest = await hmacSha256Hex(
+    options.keyBytes,
+    ["language-tools/cache-tenant@1", options.tenantScope].join("\u001f"),
+  );
+  const normalizedTextDigest = await hmacSha256Hex(
+    options.keyBytes,
+    [NORMALIZED_TEXT_FORM, options.item.segment.text].join("\u001f"),
+  );
+  const keyInputs: SegmentCacheDescriptor["keyInputs"] = {
+    schema: CACHE_KEY_SCHEMA,
+    tenantDigest,
+    lang: options.item.effectiveLang,
+    backendCode: options.item.backendCode,
+    contractVersion: CONTRACT_VERSION,
+    capabilityRevision: CAPABILITY_REVISION,
+    profile: "proofread",
+    policyDigest: options.policyDigest,
+    segmentKind: options.item.segment.kind ?? null,
+    normalizedTextForm: NORMALIZED_TEXT_FORM,
+    normalizedTextDigest,
+  };
+  const cacheKeyDigest = await hmacSha256Hex(options.keyBytes, canonicalJson(keyInputs));
+  return {
+    artifactId: `sha256:${cacheKeyDigest}`,
+    cacheKeyDigest,
+    keyInputs,
+    objectKey: `cache/v1/tenants/${tenantDigest}/segments/${cacheKeyDigest}.json`,
+    tenantDigest,
+  };
+}
+
+async function readValidCacheArtifact(
+  env: Env,
+  descriptor: SegmentCacheDescriptor,
+): Promise<
+  { status: "hit"; findings: CanonicalFinding[] } | { status: "missing" | "invalid" | "error" }
+> {
+  let value: unknown;
+  try {
+    const object = await env.EVALUATION_ARTIFACTS.get(descriptor.objectKey);
+    if (!object) {
+      return { status: "missing" };
+    }
+    value = await object.json();
+  } catch {
+    return { status: "error" };
+  }
+  const parsed = cacheArtifactSchema.safeParse(value);
+  if (!parsed.success) {
+    return { status: "invalid" };
+  }
+  const artifact = parsed.data;
+  if (
+    artifact.cacheKeyDigest !== descriptor.cacheKeyDigest ||
+    canonicalJson(artifact.keyInputs) !== canonicalJson(descriptor.keyInputs)
+  ) {
+    return { status: "invalid" };
+  }
+  return { status: "hit", findings: artifact.analysis.findings };
+}
+
+async function writeCacheArtifact(options: {
+  env: Env;
+  descriptor: SegmentCacheDescriptor;
+  findings: CanonicalFinding[];
+}): Promise<{ writeFailed: boolean }> {
+  const artifact = {
+    schema: CACHE_ARTIFACT_SCHEMA,
+    cacheKeyDigest: options.descriptor.cacheKeyDigest,
+    keyInputs: options.descriptor.keyInputs,
+    analysis: {
+      backend: "languagetool" as const,
+      serverVersion: LANGUAGETOOL_SERVER_VERSION,
+      findings: options.findings,
+    },
+  };
+  const bytes = new TextEncoder().encode(canonicalJson(artifact));
+  const sha256 = await sha256Hex(bytes);
+  try {
+    const written = await options.env.EVALUATION_ARTIFACTS.put(
+      options.descriptor.objectKey,
+      bytes,
+      {
+        onlyIf: { etagDoesNotMatch: "*" },
+        httpMetadata: {
+          contentType: "application/json; charset=utf-8",
+        },
+        customMetadata: {
+          sha256,
+          schema: CACHE_ARTIFACT_SCHEMA,
+        },
+      },
+    );
+    if (written !== null) {
+      return { writeFailed: false };
+    }
+    const existing = await readValidCacheArtifact(options.env, options.descriptor);
+    return { writeFailed: existing.status !== "hit" };
+  } catch {
+    return { writeFailed: true };
+  }
+}
+
+async function callLanguageTool(options: {
+  segment: CheckRequest["segments"][number];
+  backendCode: LanguageToolBackendCode;
+  ctx: ExecutionContext;
+}): Promise<unknown> {
+  const backend = options.ctx.exports.LanguageToolBackend.getByName(BACKEND_POOL_INSTANCE);
+  let proxied: LanguageToolProxyResult;
+  try {
+    proxied = await withTimeout<LanguageToolProxyResult>(
+      backend.proxyLanguageToolCheck(
+        languageToolRequestBody(options.segment.text, options.backendCode),
+      ),
+      BACKEND_RPC_TIMEOUT_MS,
+    );
+  } catch {
+    disposeRpcValue(backend);
+    throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
+      backend: "languagetool",
+    });
+  }
+
+  try {
+    if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
+      throw serviceError(
+        429,
+        "rate_limited",
+        "Language backend concurrency limit is currently saturated.",
+        true,
+        {
+          backend: "languagetool",
+        },
+      );
+    }
+
+    if (!proxied.ok) {
+      throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
+        backend: "languagetool",
+      });
+    }
+
+    if (proxied.status !== 200) {
+      throw serviceError(
+        503,
+        "backend_unavailable",
+        "Language backend did not complete analysis.",
+        true,
+        {
+          backend: "languagetool",
+          backendStatus: proxied.status,
+        },
+      );
+    }
+
+    try {
+      return JSON.parse(proxied.body);
+    } catch {
+      throw serviceError(
+        503,
+        "backend_unavailable",
+        "Language backend returned invalid JSON.",
+        true,
+        {
+          backend: "languagetool",
+        },
+      );
+    }
+  } finally {
+    disposeRpcValue(proxied);
+    disposeRpcValue(backend);
+  }
+}
+
+function assertOutput(value: SegmentAnalysisOutput | undefined): SegmentAnalysisOutput {
+  if (!value) {
+    throw new Error("segment analysis output is missing");
+  }
+  return value;
+}

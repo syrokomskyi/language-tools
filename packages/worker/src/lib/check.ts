@@ -10,19 +10,18 @@ import {
   type Finding,
 } from "@warpgogol/language-tools";
 import { capabilityStatusForLanguage } from "./capabilities.js";
+import { mapWithConcurrency } from "./concurrency.js";
+import { backendLanguageCode, shapeFindingForDetailLevel } from "./languagetool.js";
 import {
-  backendLanguageCode,
-  languageToolRequestBody,
-  normalizeLanguageToolResponse,
-  shapeFindingForDetailLevel,
-} from "./languagetool.js";
-import type { LanguageToolProxyResult } from "../durable-object.js";
-import { disposeRpcValue, withTimeout } from "./rpc.js";
+  analyzeSegmentBatch,
+  BACKEND_POOL_INSTANCE,
+  analysisCachePolicyDigest,
+} from "./segment-analysis.js";
 import { serviceError } from "./service-error.js";
 
-const BACKEND_POOL_INSTANCE = "instance-0";
 const WORKER_ANALYSIS_CONCURRENCY = 2;
-const BACKEND_RPC_TIMEOUT_MS = 150_000;
+
+export { mapWithConcurrency } from "./concurrency.js";
 
 export function parseCheckRequest(bodyText: string): CheckRequest {
   if (!bodyText) {
@@ -60,6 +59,7 @@ export async function executeCheck(options: {
   request: CheckRequest;
   accessConsumerId: string;
   ctx: ExecutionContext;
+  env?: Env;
 }): Promise<CheckResponse> {
   const detailLevel = options.request.detailLevel ?? "minimal";
   const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
@@ -105,24 +105,25 @@ export async function executeCheck(options: {
     }
   });
 
-  const analyzed = await mapWithConcurrency(
-    analyzable,
-    WORKER_ANALYSIS_CONCURRENCY,
-    async (item) => {
-      return analyzeSegment({
-        ...item,
-        documentId: options.request.documentId,
-        tenantScope,
-        detailLevel,
-        ctx: options.ctx,
-      });
-    },
-  );
+  const analyzed = await analyzeSegmentBatch({
+    items: analyzable.map((item) => ({
+      documentId: options.request.documentId,
+      segment: item.segment,
+      effectiveLang: item.effectiveLang,
+      backendCode: item.backendCode,
+    })),
+    tenantScope,
+    ctx: options.ctx,
+    concurrency: WORKER_ANALYSIS_CONCURRENCY,
+    ...(options.env
+      ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
+      : {}),
+  });
 
   const resultsByIndex = new Map<number, CheckResult>();
-  analyzed.forEach((result, index) => {
+  analyzed.forEach((output, index) => {
     const item = analyzable[index];
-    resultsByIndex.set(item.resultIndex, result);
+    resultsByIndex.set(item.resultIndex, shapeCheckResult(output, detailLevel));
   });
 
   const results = options.request.segments
@@ -148,45 +149,30 @@ export async function executeCheck(options: {
   };
 }
 
-export async function analyzeSegment(options: {
-  segment: CheckRequest["segments"][number];
-  effectiveLang: string;
-  backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
-  documentId: string;
-  tenantScope: string;
-  detailLevel: DetailLevel;
-  ctx: ExecutionContext;
-}): Promise<CheckResult> {
-  const totalStarted = performance.now();
-  const backendStarted = performance.now();
-  const payload = await callLanguageTool(options);
-  const backendMs = performance.now() - backendStarted;
-  const findings = await normalizeLanguageToolResponse({
-    payload,
-    text: options.segment.text,
-    tenantScope: options.tenantScope,
-    documentId: options.documentId,
-    segmentId: options.segment.segmentId,
-  });
-  const shapedFindings = findings.map((finding: Finding) =>
-    shapeFindingForDetailLevel(finding, options.detailLevel),
+function shapeCheckResult(
+  output: Awaited<ReturnType<typeof analyzeSegmentBatch>>[number],
+  detailLevel: DetailLevel,
+): CheckResult {
+  const shapedFindings = output.findings.map((finding: Finding) =>
+    shapeFindingForDetailLevel(finding, detailLevel),
   );
-  const totalMs = performance.now() - totalStarted;
-
   return {
-    segmentId: options.segment.segmentId,
-    lang: options.effectiveLang,
+    segmentId: output.input.segment.segmentId,
+    lang: output.input.effectiveLang,
     capabilityRevision: CAPABILITY_REVISION,
     cache: {
-      status: "disabled",
+      status: output.cache.status,
+      ...(output.cache.artifactId && detailLevel === "diagnostic"
+        ? { artifactId: output.cache.artifactId }
+        : {}),
     },
     findings: shapedFindings,
-    ...(options.detailLevel === "diagnostic"
+    ...(detailLevel === "diagnostic"
       ? {
           diagnostics: {
             timings: {
-              backendMs,
-              totalMs,
+              backendMs: output.timings.backendMs,
+              totalMs: output.timings.totalMs,
             },
             backend: {
               instance: BACKEND_POOL_INSTANCE,
@@ -196,78 +182,6 @@ export async function analyzeSegment(options: {
         }
       : {}),
   };
-}
-
-async function callLanguageTool(options: {
-  segment: CheckRequest["segments"][number];
-  backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
-  ctx: ExecutionContext;
-}): Promise<unknown> {
-  const backend = options.ctx.exports.LanguageToolBackend.getByName(BACKEND_POOL_INSTANCE);
-  let proxied: LanguageToolProxyResult;
-  try {
-    proxied = await withTimeout<LanguageToolProxyResult>(
-      backend.proxyLanguageToolCheck(
-        languageToolRequestBody(options.segment.text, options.backendCode),
-      ),
-      BACKEND_RPC_TIMEOUT_MS,
-    );
-  } catch {
-    disposeRpcValue(backend);
-    throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
-      backend: "languagetool",
-    });
-  }
-
-  try {
-    if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
-      throw serviceError(
-        429,
-        "rate_limited",
-        "Language backend concurrency limit is currently saturated.",
-        true,
-        {
-          backend: "languagetool",
-        },
-      );
-    }
-
-    if (!proxied.ok) {
-      throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
-        backend: "languagetool",
-      });
-    }
-
-    if (proxied.status !== 200) {
-      throw serviceError(
-        503,
-        "backend_unavailable",
-        "Language backend did not complete analysis.",
-        true,
-        {
-          backend: "languagetool",
-          backendStatus: proxied.status,
-        },
-      );
-    }
-
-    try {
-      return JSON.parse(proxied.body);
-    } catch {
-      throw serviceError(
-        503,
-        "backend_unavailable",
-        "Language backend returned invalid JSON.",
-        true,
-        {
-          backend: "languagetool",
-        },
-      );
-    }
-  } finally {
-    disposeRpcValue(proxied);
-    disposeRpcValue(backend);
-  }
 }
 
 function enforceCheckLimits(request: CheckRequest): void {
@@ -317,27 +231,4 @@ function enforceCheckLimits(request: CheckRequest): void {
       },
     );
   }
-}
-
-export async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-
-  async function run(): Promise<void> {
-    for (;;) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= items.length) {
-        return;
-      }
-      results[index] = await worker(items[index]);
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
-  return results;
 }

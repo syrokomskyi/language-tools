@@ -97,4 +97,71 @@ describe("executeCheck", () => {
     expect(response.results[0].cache.status).toBe("disabled");
     expect(response.results[0].diagnostics?.backend?.instance).toBe("instance-0");
   });
+
+  it("uses the tenant-scoped cache when worker bindings are available", async () => {
+    const objects = new Map<string, string>();
+    const env = {
+      EVALUATION_ARTIFACTS: {
+        async get(key: string) {
+          const text = objects.get(key);
+          return text === undefined ? null : { json: async () => JSON.parse(text) };
+        },
+        async put(
+          key: string,
+          value: Uint8Array,
+          options?: { onlyIf?: { etagDoesNotMatch?: string } },
+        ) {
+          if (options?.onlyIf?.etagDoesNotMatch === "*" && objects.has(key)) {
+            return null;
+          }
+          objects.set(key, new TextDecoder().decode(value));
+          return { key };
+        },
+      },
+      LANGUAGE_TOOLS_CACHE_KEY: "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    } as unknown as Env;
+    const upstreamCalls: string[] = [];
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async (body: string) => {
+              upstreamCalls.push(body);
+              return {
+                ok: true,
+                status: 200,
+                body: JSON.stringify({ software: { version: "6.8" }, matches: [] }),
+              };
+            },
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+    const request = {
+      ...validRequest(),
+      segments: [{ segmentId: "de-1", text: "Das ist ein Test." }],
+    };
+
+    const first = await executeCheck({
+      request,
+      accessConsumerId: "service-token.access",
+      ctx,
+      env,
+    });
+    const second = await executeCheck({
+      request: { ...request, segments: [{ segmentId: "de-2", text: "Das ist ein Test." }] },
+      accessConsumerId: "service-token.access",
+      ctx,
+      env,
+    });
+
+    expect(upstreamCalls).toHaveLength(1);
+    expect(first.results[0].cache.status).toBe("miss");
+    expect(second.results[0].cache.status).toBe("hit");
+    expect(second.results[0].cache.artifactId).toBe(first.results[0].cache.artifactId);
+    for (const key of objects.keys()) {
+      expect(key).not.toContain("warpgogol");
+      expect(key).not.toContain("Das ist ein Test");
+    }
+  });
 });

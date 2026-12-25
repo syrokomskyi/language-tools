@@ -36,6 +36,10 @@ const languageToolCheckResponseSchema = z.object({
   matches: z.array(languageToolMatchSchema).default([]),
 });
 
+export type CanonicalFinding = Omit<Finding, "fingerprint"> & {
+  matchedTextHash: string;
+};
+
 export type LanguageToolBackendCode = "uk-UA" | "de-DE" | "ru-RU";
 
 export function backendLanguageCode(lang: string): LanguageToolBackendCode | undefined {
@@ -61,13 +65,10 @@ export function languageToolRequestBody(
   return params.toString();
 }
 
-export async function normalizeLanguageToolResponse(options: {
+export async function normalizeLanguageToolResponseCanonical(options: {
   payload: unknown;
   text: string;
-  tenantScope: string;
-  documentId: string;
-  segmentId: string;
-}): Promise<Finding[]> {
+}): Promise<CanonicalFinding[]> {
   const parsed = languageToolCheckResponseSchema.safeParse(options.payload);
   if (!parsed.success) {
     throw serviceError(
@@ -92,7 +93,7 @@ export async function normalizeLanguageToolResponse(options: {
     );
   }
 
-  const findings: Finding[] = [];
+  const findings: CanonicalFinding[] = [];
   for (const match of parsed.data.matches) {
     const end = match.offset + match.length;
     if (end > options.text.length) {
@@ -111,19 +112,9 @@ export async function normalizeLanguageToolResponse(options: {
       .join("");
     const matchedTextTruncated = matchedText !== exactMatchedText;
     const matchedTextHash = await sha256Hex(exactMatchedText);
-    const fingerprint = await findingFingerprint({
-      tenantScope: options.tenantScope,
-      documentId: options.documentId,
-      segmentId: options.segmentId,
-      offsetStart: match.offset,
-      offsetEnd: end,
-      ruleId: match.rule.id,
-      matchedTextHash,
-    });
     const category = normalizeCategory(match.rule.category?.id, match.issueType);
 
     findings.push({
-      fingerprint,
       rule: {
         id: match.rule.id,
         category,
@@ -134,6 +125,7 @@ export async function normalizeLanguageToolResponse(options: {
       length: match.length,
       matchedText,
       ...(matchedTextTruncated ? { matchedTextTruncated: true } : {}),
+      matchedTextHash,
       replacements: match.replacements
         .map((replacement) => replacement.value)
         .slice(0, SYNC_CHECK_LIMITS.maxReplacements),
@@ -145,6 +137,52 @@ export async function normalizeLanguageToolResponse(options: {
   }
 
   return findings;
+}
+
+export async function normalizeLanguageToolResponse(options: {
+  payload: unknown;
+  text: string;
+  tenantScope: string;
+  documentId: string;
+  segmentId: string;
+}): Promise<Finding[]> {
+  const canonicalFindings = await normalizeLanguageToolResponseCanonical({
+    payload: options.payload,
+    text: options.text,
+  });
+  return Promise.all(
+    canonicalFindings.map((finding) =>
+      bindCanonicalFinding({
+        finding,
+        tenantScope: options.tenantScope,
+        documentId: options.documentId,
+        segmentId: options.segmentId,
+      }),
+    ),
+  );
+}
+
+export async function bindCanonicalFinding(options: {
+  finding: CanonicalFinding;
+  tenantScope: string;
+  documentId: string;
+  segmentId: string;
+}): Promise<Finding> {
+  const { matchedTextHash, ...canonical } = options.finding;
+  const end = canonical.offset + canonical.length;
+  const fingerprint = await findingFingerprint({
+    tenantScope: options.tenantScope,
+    documentId: options.documentId,
+    segmentId: options.segmentId,
+    offsetStart: canonical.offset,
+    offsetEnd: end,
+    ruleId: canonical.rule.id,
+    matchedTextHash,
+  });
+  return {
+    fingerprint,
+    ...canonical,
+  };
 }
 
 export function shapeFindingForDetailLevel(
