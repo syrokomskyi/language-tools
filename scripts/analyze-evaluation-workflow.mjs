@@ -924,7 +924,7 @@ function analyzeBaseline(path, execution, inputModel, scheduling, rows) {
             ),
             max: durationComparisons[durationComparisons.length - 1].ratio,
           },
-          note: "Per-index duration ratios compare identical deterministic chunks across two separate cold runs. They include ordering-dependent JVM/backend warm-up, cache-race, CPU contention, and queueing effects. Aggregate workSeconds is occupied lane wall-time, not consumed CPU time: raising slot utilization can increase measured wall work even when actual backend CPU consumption is unchanged. Container billing CPU telemetry is the authoritative CPU-work comparison.",
+          note: "Per-index duration ratios compare identical deterministic chunks across two separate cold runs. They include ordering-dependent JVM/backend warm-up, cache-race, CPU contention, and queueing effects. Aggregate workSeconds is occupied lane wall-time, not consumed CPU time; it can differ across ordering because those wall-time effects differ. Container billing CPU telemetry is the authoritative CPU-work comparison.",
         }
       : undefined;
   return {
