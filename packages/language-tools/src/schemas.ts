@@ -378,7 +378,7 @@ export const evaluationEvidenceSchema = z.object({
   }),
   coverage: z.object({
     status: z.enum(["covered", "partially-covered", "uncovered"]),
-    facts: z.array(coverageFactSchema),
+    facts: z.array(evaluationCoverageFactSchema),
     violations: z.array(evaluationCoverageViolationSchema),
   }),
   findings: z.array(evaluationFindingSchema),

@@ -5,6 +5,7 @@ import {
   checkRequestSchema,
   editorialPolicySchema,
   evaluationCreateRequestSchema,
+  evaluationEvidenceSchema,
   cloudflareServiceTokenHeaders,
 } from "../src/index.js";
 
@@ -91,6 +92,73 @@ describe("evaluation contract", () => {
 
   it("accepts a minimal typed evaluation create request", () => {
     expect(evaluationCreateRequestSchema.parse(validCreate()).tenantNamespace).toBe("warpgogol");
+  });
+
+  it("preserves document identity in evaluation coverage facts", () => {
+    const evidence = {
+      schema: "language-tools/evaluation-evidence@1",
+      evaluationId: "eval_test",
+      tenantNamespace: "warpgogol",
+      detailLevel: "standard",
+      inputDigests: {
+        bundle: `sha256:${"0".repeat(64)}`,
+        corpus: `sha256:${"1".repeat(64)}`,
+        policy: `sha256:${"2".repeat(64)}`,
+        baseline: `sha256:${"3".repeat(64)}`,
+      },
+      coverage: {
+        status: "covered",
+        facts: [
+          {
+            documentId: "doc-1",
+            segmentId: "s1",
+            lang: "de",
+            status: "supported",
+            checked: true,
+          },
+        ],
+        violations: [],
+      },
+      findings: [],
+      baselineDiff: {
+        new: [],
+        matched: [],
+        stale: [],
+        counts: {
+          newFindings: 0,
+          matchedBaselineEntries: 0,
+          staleBaselineEntries: 0,
+          suppressedFindings: 0,
+        },
+      },
+      semanticDiff: { status: "not-requested" },
+      cache: { status: "disabled", hits: 0, misses: 0 },
+      provenance: {
+        backend: "languagetool",
+        capabilityRevision: "test",
+        productRevision: "test",
+        bundleRevision: "bundle-1",
+        corpusSchema: "test/corpus@1",
+        policySchema: "language-tools/editorial-policy@1",
+        baselineSchema: "test/baseline@1",
+        editorialRevision: "editorial-1",
+      },
+      errors: [],
+      verdict: {
+        status: "pass",
+        summary: {
+          newFindings: 0,
+          staleBaselineEntries: 0,
+          coverageViolations: 0,
+          suppressedFindings: 0,
+        },
+      },
+    };
+
+    expect(evaluationEvidenceSchema.parse(evidence).coverage.facts[0]).toMatchObject({
+      documentId: "doc-1",
+      segmentId: "s1",
+    });
   });
 
   it("fails closed when create and bundle tenant namespaces differ", () => {
