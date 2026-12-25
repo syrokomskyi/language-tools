@@ -12,7 +12,7 @@ export class ServiceError extends Error {
     details?: Record<string, unknown>;
   }) {
     super(options.message);
-    this.name = "ServiceError";
+    this.name = `ServiceError:${options.code}:${options.retryable ? "retryable" : "terminal"}`;
     this.status = options.status;
     this.code = options.code;
     this.retryable = options.retryable;

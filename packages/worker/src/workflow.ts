@@ -25,7 +25,7 @@ import {
   readJsonArtifact,
 } from "./lib/evaluation-store.js";
 import { mapWithConcurrency } from "./lib/concurrency.js";
-import { ServiceError } from "./lib/service-error.js";
+import { classifyWorkflowError } from "./lib/workflow-error.js";
 
 export type EvaluationWorkflowParams = {
   evaluationId: string;
@@ -363,30 +363,4 @@ async function cleanupFailedEphemeralArtifacts(env: Env, evaluationId: string): 
 
 function managedInputArtifactIdFromKey(key: string): string | undefined {
   return /^input\/artifacts\/([^/]+)\.encrypted\.json$/.exec(key)?.[1];
-}
-
-function classifyWorkflowError(error: unknown): {
-  code: string;
-  message: string;
-  retryable: boolean;
-} {
-  if (error instanceof ServiceError) {
-    return {
-      code: error.code,
-      message: error.message,
-      retryable: error.retryable,
-    };
-  }
-  if (error instanceof Error) {
-    return {
-      code: "evaluation_failed",
-      message: "Evaluation workflow failed without a typed error.",
-      retryable: true,
-    };
-  }
-  return {
-    code: "evaluation_failed",
-    message: "Evaluation workflow failed without a typed error.",
-    retryable: true,
-  };
 }
