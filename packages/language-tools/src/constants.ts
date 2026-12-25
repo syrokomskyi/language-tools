@@ -15,6 +15,15 @@ export const SYNC_CHECK_LIMITS = Object.freeze({
   maxMatchedTextChars: 256,
 });
 
+export const EVALUATION_LIMITS = Object.freeze({
+  maxPayloadBytes: 1024 * 1024,
+  maxDocuments: 64,
+  maxSegments: 512,
+  maxSegmentChars: 4_000,
+  maxTotalChars: 256_000,
+  maxFindings: 5_000,
+});
+
 export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;
 export const LANGUAGE_STATUSES = [
   "verified",

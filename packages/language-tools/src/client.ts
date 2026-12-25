@@ -4,10 +4,16 @@ import {
   capabilitiesResponseSchema,
   checkRequestSchema,
   checkResponseSchema,
+  evaluationCreateRequestSchema,
+  evaluationCreatedResponseSchema,
+  evaluationResultResponseSchema,
   healthResponseSchema,
   type CapabilitiesResponse,
   type CheckRequest,
   type CheckResponse,
+  type EvaluationCreateRequest,
+  type EvaluationCreatedResponse,
+  type EvaluationResultResponse,
   type HealthResponse,
 } from "./schemas.js";
 
@@ -64,6 +70,64 @@ export class LanguageToolsClient {
       },
       checkResponseSchema,
     );
+  }
+
+  async createEvaluation(request: EvaluationCreateRequest): Promise<EvaluationCreatedResponse> {
+    const typedRequest = evaluationCreateRequestSchema.parse(request);
+    return this.#request(
+      "/v1/evaluations",
+      {
+        method: "POST",
+        body: JSON.stringify(typedRequest),
+      },
+      evaluationCreatedResponseSchema,
+    );
+  }
+
+  async evaluation(evaluationId: string): Promise<EvaluationResultResponse> {
+    return this.#request(
+      `/v1/evaluations/${encodeURIComponent(evaluationId)}`,
+      { method: "GET" },
+      evaluationResultResponseSchema,
+    );
+  }
+
+  async waitForEvaluation(
+    evaluationId: string,
+    options: { pollMs?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<EvaluationResultResponse> {
+    const started = Date.now();
+    const pollMs = options.pollMs ?? 2_000;
+    const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
+    for (;;) {
+      const result = await this.evaluation(evaluationId);
+      if (
+        result.status === "succeeded" ||
+        result.status === "failed" ||
+        result.status === "cancelled"
+      ) {
+        return result;
+      }
+      if (Date.now() - started >= timeoutMs) {
+        throw new LanguageToolsTransportError("Timed out while waiting for evaluation completion");
+      }
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, pollMs);
+        options.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(
+              new LanguageToolsTransportError(
+                "Evaluation wait was aborted",
+                options.signal?.reason,
+              ),
+            );
+          },
+          { once: true },
+        );
+      });
+    }
   }
 
   async #request<T>(

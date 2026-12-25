@@ -171,6 +171,281 @@ export const capabilitiesResponseSchema = z.object({
   languages: z.array(capabilityLanguageSchema),
 });
 
+export const evaluationDocumentSchema = z.strictObject({
+  documentId: opaqueIdSchema,
+  lang: languageCodeSchema.optional(),
+  segments: z.array(checkSegmentSchema).min(1),
+});
+
+export const editorialPolicyScopeSchema = z.strictObject({
+  lang: languageCodeSchema.optional(),
+  ruleId: z.string().min(1).max(256).optional(),
+  segmentKind: segmentKindSchema.optional(),
+  documentGlob: z.string().min(1).max(512).optional(),
+});
+
+export const editorialPolicySchema = z.strictObject({
+  schema: z.literal("language-tools/editorial-policy@1"),
+  allowTerms: z
+    .array(
+      z.strictObject({
+        term: z.string().min(1).max(256),
+        reason: z.string().min(1).max(1024),
+        scope: editorialPolicyScopeSchema.optional(),
+      }),
+    )
+    .default([]),
+  disabledRules: z
+    .array(
+      z.strictObject({
+        ruleId: z.string().min(1).max(256),
+        reason: z.string().min(1).max(1024),
+        scope: editorialPolicyScopeSchema.optional(),
+      }),
+    )
+    .default([]),
+  coverage: z
+    .array(
+      z
+        .strictObject({
+          lang: languageCodeSchema,
+          rule: z.enum(["require-verified", "allow-spell-only", "allow-uncovered"]),
+          expiresAt: z.string().datetime().optional(),
+          reason: z.string().min(1).max(1024).optional(),
+        })
+        .superRefine((value, ctx) => {
+          if (value.rule === "allow-uncovered") {
+            if (!value.expiresAt) {
+              ctx.addIssue({
+                code: "custom",
+                path: ["expiresAt"],
+                message: "allow-uncovered requires an expiry date",
+              });
+            }
+            if (!value.reason) {
+              ctx.addIssue({
+                code: "custom",
+                path: ["reason"],
+                message: "allow-uncovered requires an operator reason",
+              });
+            }
+          }
+        }),
+    )
+    .default([]),
+});
+
+export const evaluationBaselineEntrySchema = z.strictObject({
+  fingerprint: z.string().min(1).max(256),
+  note: z.string().min(1).max(1024).optional(),
+});
+
+export const inputBundleSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/input-bundle@1"),
+    bundleRevision: z.string().min(1).max(256),
+    tenantNamespace: tenantNamespaceSchema,
+    createdAt: z.string().datetime(),
+    corpus: z.strictObject({
+      schema: z.string().min(1).max(256),
+      documents: z.array(evaluationDocumentSchema).min(1),
+    }),
+    policy: editorialPolicySchema,
+    baseline: z.strictObject({
+      schema: z.string().min(1).max(256),
+      entries: z.array(evaluationBaselineEntrySchema).default([]),
+    }),
+    editorial: z.strictObject({
+      revision: z.string().min(1).max(256),
+    }),
+  })
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.baseline.entries.forEach((entry, index) => {
+      if (seen.has(entry.fingerprint)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["baseline", "entries", index, "fingerprint"],
+          message: "baseline fingerprints must be unique in v1",
+        });
+      }
+      seen.add(entry.fingerprint);
+    });
+    value.corpus.documents.forEach((document, documentIndex) => {
+      document.segments.forEach((segment, segmentIndex) => {
+        if (!segment.lang && !document.lang) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["corpus", "documents", documentIndex, "segments", segmentIndex, "lang"],
+            message: "segment language is required when document lang is absent",
+          });
+        }
+      });
+    });
+  });
+
+export const evaluationCreateRequestSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/evaluation-create@1"),
+    tenantNamespace: tenantNamespaceSchema,
+    detailLevel: detailLevelSchema.optional(),
+    inputBundle: inputBundleSchema,
+    client: z
+      .strictObject({
+        name: z.string().min(1).max(128),
+        version: z.string().min(1).max(64),
+      })
+      .optional(),
+    idempotencyKey: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.tenantNamespace !== value.inputBundle.tenantNamespace) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["inputBundle", "tenantNamespace"],
+        message: "input bundle tenantNamespace must match the create request tenantNamespace",
+      });
+    }
+  });
+
+export const evaluationStatusSchema = z.enum([
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+
+export const evaluationCreatedResponseSchema = z.object({
+  schema: z.literal("language-tools/evaluation-created@1"),
+  evaluationId: z.string().min(1),
+  status: evaluationStatusSchema,
+  statusUrl: z.string().min(1),
+  inputDigests: z.object({
+    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  }),
+});
+
+export const evaluationCoverageViolationSchema = z.object({
+  segmentId: opaqueIdSchema,
+  documentId: opaqueIdSchema,
+  lang: languageCodeSchema,
+  coverageRule: z.enum([
+    "require-verified",
+    "allow-spell-only",
+    "allow-uncovered",
+    "missing-policy",
+  ]),
+  capabilityStatus: languageStatusSchema,
+  checked: z.boolean(),
+  reason: z.string(),
+});
+
+export const evaluationFindingSchema = z.object({
+  documentId: opaqueIdSchema,
+  segmentId: opaqueIdSchema,
+  lang: languageCodeSchema,
+  kind: segmentKindSchema.optional(),
+  finding: findingSchema,
+});
+
+export const evaluationEvidenceSchema = z.object({
+  schema: z.literal("language-tools/evaluation-evidence@1"),
+  evaluationId: z.string().min(1),
+  tenantNamespace: tenantNamespaceSchema,
+  detailLevel: detailLevelSchema,
+  inputDigests: z.object({
+    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    corpus: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    policy: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    baseline: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  }),
+  coverage: z.object({
+    status: z.enum(["covered", "partially-covered", "uncovered"]),
+    facts: z.array(coverageFactSchema),
+    violations: z.array(evaluationCoverageViolationSchema),
+  }),
+  findings: z.array(evaluationFindingSchema),
+  baselineDiff: z.object({
+    new: z.array(z.string()),
+    matched: z.array(z.string()),
+    stale: z.array(z.string()),
+    counts: z.object({
+      newFindings: z.number().int().nonnegative(),
+      matchedBaselineEntries: z.number().int().nonnegative(),
+      staleBaselineEntries: z.number().int().nonnegative(),
+      suppressedFindings: z.number().int().nonnegative(),
+    }),
+  }),
+  semanticDiff: z.object({
+    status: z.literal("not-requested"),
+  }),
+  cache: z.object({
+    status: z.literal("disabled"),
+    hits: z.literal(0),
+    misses: z.literal(0),
+  }),
+  provenance: z.object({
+    backend: z.literal("languagetool"),
+    capabilityRevision: z.string(),
+    productRevision: z.string(),
+    bundleRevision: z.string(),
+    corpusSchema: z.string(),
+    policySchema: z.string(),
+    baselineSchema: z.string(),
+    editorialRevision: z.string(),
+  }),
+  errors: z.array(
+    z.object({
+      code: z.string(),
+      message: z.string(),
+      retryable: z.boolean(),
+    }),
+  ),
+  verdict: z.object({
+    status: z.enum(["pass", "fail-closed"]),
+    summary: z.object({
+      newFindings: z.number().int().nonnegative(),
+      staleBaselineEntries: z.number().int().nonnegative(),
+      coverageViolations: z.number().int().nonnegative(),
+      suppressedFindings: z.number().int().nonnegative(),
+    }),
+  }),
+});
+
+export const evaluationResultResponseSchema = z.object({
+  schema: z.literal("language-tools/evaluation-result@1"),
+  evaluationId: z.string().min(1),
+  tenantNamespace: tenantNamespaceSchema,
+  status: evaluationStatusSchema,
+  createdAt: z.string(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  inputDigests: z.object({
+    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  }),
+  evidenceRef: z.string().optional(),
+  mechanicalVerdict: z
+    .object({
+      status: z.enum(["pass", "fail-closed"]),
+      summary: z.object({
+        newFindings: z.number().int().nonnegative(),
+        staleBaselineEntries: z.number().int().nonnegative(),
+        coverageViolations: z.number().int().nonnegative(),
+        suppressedFindings: z.number().int().nonnegative(),
+      }),
+    })
+    .optional(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+      retryable: z.boolean(),
+    })
+    .optional(),
+  evidence: evaluationEvidenceSchema.optional(),
+});
+
 export const apiErrorSchema = z.object({
   schema: z.literal("language-tools/error@1"),
   error: z.object({
@@ -195,3 +470,12 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type CapabilityLanguage = z.infer<typeof capabilityLanguageSchema>;
 export type CapabilitiesResponse = z.infer<typeof capabilitiesResponseSchema>;
 export type ApiErrorBody = z.infer<typeof apiErrorSchema>;
+export type EvaluationDocument = z.infer<typeof evaluationDocumentSchema>;
+export type EditorialPolicy = z.infer<typeof editorialPolicySchema>;
+export type InputBundle = z.infer<typeof inputBundleSchema>;
+export type EvaluationCreateRequest = z.infer<typeof evaluationCreateRequestSchema>;
+export type EvaluationCreatedResponse = z.infer<typeof evaluationCreatedResponseSchema>;
+export type EvaluationStatus = z.infer<typeof evaluationStatusSchema>;
+export type EvaluationFinding = z.infer<typeof evaluationFindingSchema>;
+export type EvaluationEvidence = z.infer<typeof evaluationEvidenceSchema>;
+export type EvaluationResultResponse = z.infer<typeof evaluationResultResponseSchema>;
