@@ -1054,7 +1054,7 @@ async function ensureWorkerSecrets() {
   }
 
   const content = [
-    config.workerSecretsComment,
+    `# ${config.workerSecretsComment}`,
     `LANGUAGE_TOOLS_INPUT_KEK=${values.get("LANGUAGE_TOOLS_INPUT_KEK")}`,
     `LANGUAGE_TOOLS_CACHE_KEY=${values.get("LANGUAGE_TOOLS_CACHE_KEY")}`,
     "",
@@ -1232,7 +1232,7 @@ async function writeSecretArtifact(clientId, clientSecret) {
     return undefined;
   }
   const content = [
-    config.serviceTokenComment,
+    `# ${config.serviceTokenComment}`,
     `CF_ACCESS_CLIENT_ID=${clientId}`,
     `CF_ACCESS_CLIENT_SECRET=${clientSecret}`,
     "",
