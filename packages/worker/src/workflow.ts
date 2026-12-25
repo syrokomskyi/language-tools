@@ -26,6 +26,10 @@ import {
 } from "./lib/evaluation-store.js";
 import { mapWithConcurrency } from "./lib/concurrency.js";
 import { classifyWorkflowError } from "./lib/workflow-error.js";
+import {
+  EVALUATION_CHUNK_SCHEDULING_ALGORITHM,
+  scheduleEvaluationChunks,
+} from "./lib/evaluation-schedule.js";
 
 export type EvaluationWorkflowParams = {
   evaluationId: string;
@@ -144,86 +148,87 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         },
       );
 
-      const chunkOutcomes: Array<{
-        chunkIndex: number;
-        findings: number;
-        cacheHits: number;
-        cacheMisses: number;
-      }> = [];
-      for (
-        let batchStart = 0;
-        batchStart < preparation.chunks.length;
-        batchStart += CHUNK_STEP_PARALLELISM
-      ) {
-        const batch = preparation.chunks.slice(batchStart, batchStart + CHUNK_STEP_PARALLELISM);
-        const batchOutcomes = await Promise.all(
-          batch.map((item) =>
-            step.do(
-              `analyze-input-chunk-${String(item.index).padStart(6, "0")}`,
-              {
-                retries: {
-                  limit: 2,
-                  delay: "10 seconds",
-                  backoff: "exponential",
+      const scheduledLanes = scheduleEvaluationChunks(preparation.chunks, CHUNK_STEP_PARALLELISM);
+      const laneOutcomes = await Promise.all(
+        scheduledLanes.map(async (lane) => {
+          const outcomes: Array<{
+            chunkIndex: number;
+            findings: number;
+            cacheHits: number;
+            cacheMisses: number;
+          }> = [];
+          for (const item of lane.chunks) {
+            outcomes.push(
+              await step.do(
+                `analyze-input-chunk-${String(item.index).padStart(6, "0")}`,
+                {
+                  retries: {
+                    limit: 2,
+                    delay: "10 seconds",
+                    backoff: "exponential",
+                  },
+                  timeout: "15 minutes",
                 },
-                timeout: "15 minutes",
-              },
-              async () => {
-                const job = await getEvaluationJobById(this.env, params.evaluationId);
-                if (!job) {
-                  throw new Error("evaluation job metadata is missing");
-                }
-                const controlEnvelope = await readJsonArtifact(
-                  this.env,
-                  preparation.controlArtifactKey,
-                );
-                if (!controlEnvelope) {
-                  throw new Error("encrypted input control artifact is missing");
-                }
-                const { control } = await decryptEvaluationInputControl({
-                  envelope: controlEnvelope,
-                  evaluationId: params.evaluationId,
-                  inputDigest: job.inputDigest,
-                  kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
-                });
-                const envelope = await readJsonArtifact(this.env, item.artifactKey);
-                if (!envelope) {
-                  throw new Error("encrypted input chunk artifact is missing");
-                }
-                const { chunk, dekBytes } = await decryptEvaluationInputChunk({
-                  envelope,
-                  evaluationId: params.evaluationId,
-                  inputDigest: job.inputDigest,
-                  chunkIndex: item.index,
-                  kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
-                });
-                const result = await analyzeEvaluationChunk({
-                  tenantScope: job.tenantScope,
-                  policy: control.policy,
-                  chunk,
-                  ctx: this.ctx,
-                  env: this.env,
-                });
-                const encryptedResult = await encryptEvaluationChunkResult({
-                  result,
-                  evaluationId: params.evaluationId,
-                  inputDigest: job.inputDigest,
-                  chunkIndex: item.index,
-                  dekBytes,
-                });
-                await putJsonArtifact(this.env, item.resultArtifactKey, encryptedResult);
-                return {
-                  chunkIndex: item.index,
-                  findings: result.findings.length,
-                  cacheHits: result.cache.hits,
-                  cacheMisses: result.cache.misses,
-                };
-              },
-            ),
-          ),
-        );
-        chunkOutcomes.push(...batchOutcomes);
-      }
+                async () => {
+                  const job = await getEvaluationJobById(this.env, params.evaluationId);
+                  if (!job) {
+                    throw new Error("evaluation job metadata is missing");
+                  }
+                  const controlEnvelope = await readJsonArtifact(
+                    this.env,
+                    preparation.controlArtifactKey,
+                  );
+                  if (!controlEnvelope) {
+                    throw new Error("encrypted input control artifact is missing");
+                  }
+                  const { control } = await decryptEvaluationInputControl({
+                    envelope: controlEnvelope,
+                    evaluationId: params.evaluationId,
+                    inputDigest: job.inputDigest,
+                    kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+                  });
+                  const envelope = await readJsonArtifact(this.env, item.artifactKey);
+                  if (!envelope) {
+                    throw new Error("encrypted input chunk artifact is missing");
+                  }
+                  const { chunk, dekBytes } = await decryptEvaluationInputChunk({
+                    envelope,
+                    evaluationId: params.evaluationId,
+                    inputDigest: job.inputDigest,
+                    chunkIndex: item.index,
+                    kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+                  });
+                  const result = await analyzeEvaluationChunk({
+                    tenantScope: job.tenantScope,
+                    policy: control.policy,
+                    chunk,
+                    ctx: this.ctx,
+                    env: this.env,
+                  });
+                  const encryptedResult = await encryptEvaluationChunkResult({
+                    result,
+                    evaluationId: params.evaluationId,
+                    inputDigest: job.inputDigest,
+                    chunkIndex: item.index,
+                    dekBytes,
+                  });
+                  await putJsonArtifact(this.env, item.resultArtifactKey, encryptedResult);
+                  return {
+                    chunkIndex: item.index,
+                    findings: result.findings.length,
+                    cacheHits: result.cache.hits,
+                    cacheMisses: result.cache.misses,
+                  };
+                },
+              ),
+            );
+          }
+          return outcomes;
+        }),
+      );
+      const chunkOutcomes = laneOutcomes
+        .flat()
+        .sort((left, right) => left.chunkIndex - right.chunkIndex);
 
       const analysis = await step.do(
         "aggregate-encrypted-chunk-results",
@@ -317,6 +322,16 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         evidenceRef: analysis.evidenceRef,
         chunks: chunkOutcomes.length,
         cache: analysis.cache,
+        scheduling: {
+          algorithm: EVALUATION_CHUNK_SCHEDULING_ALGORITHM,
+          parallelism: scheduledLanes.length,
+          lanes: scheduledLanes.map((lane) => ({
+            laneIndex: lane.laneIndex,
+            estimatedChars: lane.estimatedChars,
+            segmentCount: lane.segmentCount,
+            chunkIndexes: lane.chunks.map((chunk) => chunk.index),
+          })),
+        },
       };
     } catch (error) {
       const classified = classifyWorkflowError(error);
