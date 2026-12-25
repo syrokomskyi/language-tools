@@ -29,6 +29,10 @@ if (rows.length === 0) {
 
 const workloadCpuSec = sum(rows, "cpuTimeSeconds");
 const sampledWallSec = sum(rows, "wallTimeSeconds");
+const allocatedVcpuSec = rows.reduce(
+  (total, row) => total + number(row.wallTimeSeconds) * number(row.vcpus),
+  0,
+);
 const allocatedMemoryByteSec = rows.reduce(
   (total, row) => total + number(row.allocatedMemoryBytes) * number(row.wallTimeSeconds),
   0,
@@ -90,11 +94,13 @@ const summary = {
   lastSampleAt: rows.at(-1)?.timestamp,
   workloadCpuSec,
   sampledWallSec,
+  allocatedVcpuSec,
   cpuUtilization: {
+    capacityWeightedMean: allocatedVcpuSec > 0 ? workloadCpuSec / allocatedVcpuSec : 0,
     max: cpuUtilizationValues.at(-1) ?? 0,
     p50: percentile(cpuUtilizationValues, 0.5),
     p95: percentile(cpuUtilizationValues, 0.95),
-    note: "per-sample cpuTimeSeconds/(wallTimeSeconds*vcpus), unweighted across metric samples",
+    note: "capacityWeightedMean is workloadCpuSec/sum(wallTimeSeconds*vcpus); max/p50/p95 are per-sample cpuTimeSeconds/(wallTimeSeconds*vcpus), unweighted across metric samples",
   },
   allocatedMemoryByteSec,
   allocatedMemoryGiBH,
