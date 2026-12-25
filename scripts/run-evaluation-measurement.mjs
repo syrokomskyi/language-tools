@@ -211,12 +211,14 @@ function numberOption(value, fallback, name) {
 }
 
 function record(event, data) {
-  events.push({
+  const entry = {
     event,
     at: new Date().toISOString(),
     elapsedSeconds: (Date.now() - started) / 1000,
     ...data,
-  });
+  };
+  events.push(entry);
+  console.error(JSON.stringify(entry));
 }
 
 function sleep(ms) {
