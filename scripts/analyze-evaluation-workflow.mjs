@@ -43,7 +43,14 @@ if (analyzeSteps.length === 0) {
 }
 
 const preparationStep = steps.find((step) => step.name?.startsWith("prepare-evaluation-input"));
-const preparationOutput = parseStepOutput(preparationStep);
+let preparationOutput = parseStepOutput(preparationStep);
+if (!preparationOutput && preparationStep?.name && !options.workflowJson) {
+  preparationOutput = fetchFullStepOutput({
+    evaluationId: options.evaluationId,
+    workflowName,
+    stepName: preparationStep.name,
+  });
+}
 const chunkMetadata = new Map();
 for (const chunk of preparationOutput?.chunks ?? []) {
   chunkMetadata.set(chunk.index, {
@@ -177,6 +184,36 @@ function parseStepOutput(step) {
   } catch {
     return undefined;
   }
+}
+
+function fetchFullStepOutput({ evaluationId, workflowName, stepName }) {
+  const raw = cfRaw([
+    "workflows",
+    "instances",
+    "step",
+    "get",
+    evaluationId,
+    "--workflow-name",
+    workflowName,
+    "--name",
+    stepName,
+    "--type",
+    "step",
+    "--text",
+  ]);
+  const payload = JSON.parse(raw);
+  const result = payload.result ?? payload;
+  if (typeof result.output === "object" && result.output !== null) {
+    return result.output;
+  }
+  if (typeof result.output === "string") {
+    try {
+      return JSON.parse(result.output);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function analyzeExecution(rows, parallelism = 2) {
