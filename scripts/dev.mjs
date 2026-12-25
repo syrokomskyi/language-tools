@@ -17,6 +17,15 @@ if (forwardedArgs.length > 0) {
 
 ensureLocalWorkerSecrets();
 
+const contractBuild = spawnSync(pnpm, ["--filter", "@warpgogol/language-tools", "build"], {
+  cwd: root,
+  env: process.env,
+  stdio: "inherit",
+});
+if (contractBuild.status !== 0) {
+  process.exit(contractBuild.status ?? 1);
+}
+
 const child = spawn(pnpm, cfArgs, {
   cwd: root,
   env: {
