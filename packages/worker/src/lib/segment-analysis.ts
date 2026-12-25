@@ -512,6 +512,16 @@ async function createCacheContext(options: { env: Env; policyDigest: string }): 
   };
 }
 
+function compareCodeUnitStrings(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 function requiredCachePolicyDigest(value: string | undefined): string {
   if (!value || !/^[a-f0-9]{64}$/.test(value)) {
     throw new Error("a canonical sha256 policy digest is required for segment cache keys");
@@ -758,8 +768,8 @@ async function readValidChunkCacheArtifact(options: {
   }
 
   const entries = new Map<string, CanonicalFinding[]>();
-  const orderedCacheKeyDigests = [...options.segmentTextByDigest.keys()].sort((left, right) =>
-    left.localeCompare(right),
+  const orderedCacheKeyDigests = [...options.segmentTextByDigest.keys()].sort(
+    compareCodeUnitStrings,
   );
   for (const [index, cachedFindings] of payload.data.entries.entries()) {
     const cacheKeyDigest = orderedCacheKeyDigests[index];
@@ -796,7 +806,7 @@ async function writeChunkCacheArtifact(options: {
       plaintext: canonicalJson({
         schema: CHUNK_CACHE_PAYLOAD_SCHEMA,
         entries: [...options.entries.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
+          .sort(([left], [right]) => compareCodeUnitStrings(left, right))
           .map(([, findings]) => findings.map(stripCanonicalFindingForCache)),
       }),
       dekBytes: options.encryptionKeyBytes,
