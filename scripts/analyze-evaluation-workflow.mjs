@@ -12,7 +12,7 @@ const CHUNK_MAX_CHARS = 64_000;
 const options = parseArgs(process.argv.slice(2));
 if (!options.evaluationId || !options.output) {
   console.error(
-    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>]",
+    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>]",
   );
   process.exit(2);
 }
@@ -66,6 +66,9 @@ const scheduling = analyzeScheduling(workflow.output?.scheduling, analyzeSteps, 
 const baseline = options.baselineAnalysis
   ? analyzeBaseline(options.baselineAnalysis, execution, inputModel)
   : undefined;
+const container = options.containerApplicationId
+  ? analyzeContainerInstances(options.containerApplicationId, execution)
+  : undefined;
 
 const summary = {
   schema: "language-tools/evaluation-chunk-scheduling-analysis@1",
@@ -88,6 +91,7 @@ const summary = {
   execution,
   scheduling,
   baseline,
+  container,
   rows: analyzeSteps.map((step) => ({
     chunkIndex: step.chunkIndex,
     start: step.start,
@@ -290,6 +294,47 @@ function analyzeScheduling(outputScheduling, rows, execution) {
     algorithm: outputScheduling.algorithm,
     parallelism: outputScheduling.parallelism,
     lanes: laneRows,
+  };
+}
+
+function analyzeContainerInstances(applicationId, execution) {
+  const data = JSON.parse(
+    cfRaw(["containers", "applications", "instances", "list", "--application-id", applicationId]),
+  );
+  const rows = (Array.isArray(data) ? data : []).map((instance) => ({
+    id: instance.id,
+    name: instance.name,
+    startedAt: instance.started_at,
+    state: instance.status?.state,
+    stateUpdatedAt: instance.status?.updated_at,
+    location: instance.location?.name,
+    configuration: instance.configuration,
+  }));
+  const startedAtValues = rows
+    .map((row) => row.startedAt)
+    .filter(Boolean)
+    .sort();
+  const stoppedAtValues = rows
+    .filter((row) => row.state === "stopped" && row.stateUpdatedAt)
+    .map((row) => row.stateUpdatedAt)
+    .sort();
+  const lastStoppedAt = stoppedAtValues[stoppedAtValues.length - 1];
+  const lastChunkEndMs = Date.parse(execution.lastEnd);
+  return {
+    applicationId,
+    capturedAt: new Date().toISOString(),
+    instanceCount: rows.length,
+    activeCount: rows.filter((row) => row.state !== "stopped" && row.state !== "failed").length,
+    stoppedCount: rows.filter((row) => row.state === "stopped").length,
+    failedCount: rows.filter((row) => row.state === "failed").length,
+    firstStartedAt: startedAtValues[0],
+    lastStoppedAt,
+    approximateScaleDownSecondsAfterLastChunkStep:
+      lastStoppedAt && Number.isFinite(lastChunkEndMs)
+        ? round((Date.parse(lastStoppedAt) - lastChunkEndMs) / 1000)
+        : undefined,
+    note: "Instance stateUpdatedAt is the control-plane lifecycle timestamp. For a stopped instance it is used as the approximate scale-to-zero time; this is not minute-granular billing telemetry.",
+    instances: rows,
   };
 }
 
