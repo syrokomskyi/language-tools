@@ -4,6 +4,7 @@ import { decryptInputText } from "./lib/evaluation-crypto.js";
 import { analyzeEvaluationBundle, parseStoredInputBundle } from "./lib/evaluation-engine.js";
 import {
   deleteArtifact,
+  getEvaluationJobById,
   markEvaluationFailed,
   markEvaluationRunning,
   markEvaluationSucceeded,
@@ -14,13 +15,6 @@ import { ServiceError } from "./lib/service-error.js";
 
 export type EvaluationWorkflowParams = {
   evaluationId: string;
-  tenantScope: string;
-  tenantNamespace: string;
-  accessConsumerId: string;
-  detailLevel: "minimal" | "standard" | "diagnostic";
-  inputArtifactKey: string;
-  resultArtifactKey: string;
-  inputDigest: string;
 };
 
 export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkflowParams> {
@@ -44,28 +38,32 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
           },
         },
         async () => {
-          const envelope = await readJsonArtifact(this.env, params.inputArtifactKey);
+          const job = await getEvaluationJobById(this.env, params.evaluationId);
+          if (!job) {
+            throw new Error("evaluation job metadata is missing");
+          }
+          const envelope = await readJsonArtifact(this.env, job.inputArtifactKey);
           if (!envelope) {
             throw new Error("encrypted input artifact is missing");
           }
           const plaintext = await decryptInputText({
             envelope,
             evaluationId: params.evaluationId,
-            inputDigest: params.inputDigest,
+            inputDigest: job.inputDigest,
             kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
           });
           const bundle = parseStoredInputBundle(plaintext);
           const evidence = await analyzeEvaluationBundle({
             evaluationId: params.evaluationId,
-            tenantNamespace: params.tenantNamespace,
-            accessConsumerId: params.accessConsumerId,
-            detailLevel: params.detailLevel,
-            inputDigest: params.inputDigest,
+            tenantNamespace: job.tenantNamespace,
+            accessConsumerId: job.tenantScope.split("\u001f")[0],
+            detailLevel: job.detailLevel,
+            inputDigest: job.inputDigest,
             bundle,
             productRevision: this.env.CF_VERSION_METADATA.id,
             ctx: this.ctx,
           });
-          const artifact = await putJsonArtifact(this.env, params.resultArtifactKey, evidence);
+          const artifact = await putJsonArtifact(this.env, job.resultArtifactKey, evidence);
           return {
             evidenceRef: `sha256:${artifact.sha256}`,
             verdict: evidence.verdict,
@@ -85,7 +83,10 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
       });
 
       await step.do("delete-ephemeral-input", async () => {
-        await deleteArtifact(this.env, params.inputArtifactKey);
+        const job = await getEvaluationJobById(this.env, params.evaluationId);
+        if (job) {
+          await deleteArtifact(this.env, job.inputArtifactKey);
+        }
       });
 
       return {
@@ -107,7 +108,10 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         .catch(() => undefined);
       await step
         .do("delete-failed-input-artifact", async () => {
-          await deleteArtifact(this.env, params.inputArtifactKey);
+          const job = await getEvaluationJobById(this.env, params.evaluationId);
+          if (job) {
+            await deleteArtifact(this.env, job.inputArtifactKey);
+          }
         })
         .catch(() => undefined);
       throw error;

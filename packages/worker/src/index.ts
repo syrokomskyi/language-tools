@@ -249,13 +249,6 @@ async function createEvaluation(options: {
       id: evaluationId,
       params: {
         evaluationId,
-        tenantScope,
-        tenantNamespace: options.request.tenantNamespace,
-        accessConsumerId: options.accessConsumerId,
-        detailLevel: job.detailLevel,
-        inputArtifactKey,
-        resultArtifactKey,
-        inputDigest,
       },
       retention: {
         successRetention: "3 days",
