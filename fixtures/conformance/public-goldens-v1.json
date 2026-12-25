@@ -1,0 +1,365 @@
+{
+  "schema": "language-tools/conformance-fixture@1",
+  "revision": "public-goldens-v1",
+  "capabilityRevision": "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2",
+  "provenance": {
+    "kind": "synthetic",
+    "note": "Synthetic operator-approved public golden fixtures; no client corpus."
+  },
+  "cases": [
+    {
+      "id": "de-spelling-bekante",
+      "lang": "de",
+      "dimension": "spelling",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic misspelling; no client corpus."
+      },
+      "documentId": "conformance-de-spelling",
+      "segmentId": "segment-1",
+      "text": "Das ist eine bekante Fehler in diesem Text.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "GERMAN_SPELLER_RULE",
+            "offset": 13,
+            "length": 7,
+            "matchedText": "bekante"
+          }
+        ]
+      }
+    },
+    {
+      "id": "de-grammar-agreement",
+      "lang": "de",
+      "dimension": "grammar",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic agreement error; no client corpus."
+      },
+      "documentId": "conformance-de-grammar",
+      "segmentId": "segment-1",
+      "text": "Ich sehe ein großen Hund.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "DE_AGREEMENT",
+            "offset": 9,
+            "length": 15,
+            "matchedText": "ein großen Hund"
+          }
+        ]
+      }
+    },
+    {
+      "id": "de-punctuation-subjunction-comma",
+      "lang": "de",
+      "dimension": "punctuation",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic missing subjunction comma; no client corpus."
+      },
+      "documentId": "conformance-de-punctuation",
+      "segmentId": "segment-1",
+      "text": "Ich glaube dass er heute kommt.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "SUBJUNKTION_KOMMA",
+            "offset": 10,
+            "length": 5,
+            "matchedText": " dass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "de-style-word-repeat",
+      "lang": "de",
+      "dimension": "style",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic repeated word; no client corpus."
+      },
+      "documentId": "conformance-de-style",
+      "segmentId": "segment-1",
+      "text": "In diesem Satz ist ist ein Wort doppelt.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "GERMAN_WORD_REPEAT_RULE",
+            "offset": 15,
+            "length": 7,
+            "matchedText": "ist ist"
+          }
+        ]
+      }
+    },
+    {
+      "id": "de-clean-sentence",
+      "lang": "de",
+      "dimension": "clean",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic clean control sentence; no client corpus."
+      },
+      "documentId": "conformance-de-clean",
+      "segmentId": "segment-1",
+      "text": "Ich habe das Buch gelesen.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": []
+      }
+    },
+    {
+      "id": "uk-spelling-morphologic",
+      "lang": "uk",
+      "dimension": "spelling",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic misspelling; no client corpus."
+      },
+      "documentId": "conformance-uk-spelling",
+      "segmentId": "segment-1",
+      "text": "Це відомий приклад тексту з помилкю.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "MORFOLOGIK_RULE_UK_UA",
+            "offset": 28,
+            "length": 7,
+            "matchedText": "помилкю"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uk-grammar-agreement",
+      "lang": "uk",
+      "dimension": "grammar",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic agreement error; no client corpus."
+      },
+      "documentId": "conformance-uk-grammar",
+      "segmentId": "segment-1",
+      "text": "Це тестовий речення.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "UK_ADJ_NOUN_INFLECTION_AGREEMENT",
+            "offset": 3,
+            "length": 16,
+            "matchedText": "тестовий речення"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uk-punctuation-comma-space",
+      "lang": "uk",
+      "dimension": "punctuation",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic space before comma; no client corpus."
+      },
+      "documentId": "conformance-uk-punctuation",
+      "segmentId": "segment-1",
+      "text": "Я думаю , що він прийде.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "COMMA_PARENTHESIS_WHITESPACE",
+            "offset": 7,
+            "length": 2,
+            "matchedText": " ,"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uk-style-word-repeat",
+      "lang": "uk",
+      "dimension": "style",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic repeated word; no client corpus."
+      },
+      "documentId": "conformance-uk-style",
+      "segmentId": "segment-1",
+      "text": "У цьому реченні є є слово двічі.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "UKRAINIAN_WORD_REPEAT_RULE",
+            "offset": 16,
+            "length": 3,
+            "matchedText": "є є"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uk-clean-sentence",
+      "lang": "uk",
+      "dimension": "clean",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic clean control sentence; no client corpus."
+      },
+      "documentId": "conformance-uk-clean",
+      "segmentId": "segment-1",
+      "text": "Це відомий приклад тексту з помилкою.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": []
+      }
+    },
+    {
+      "id": "ru-spelling-morphologic",
+      "lang": "ru",
+      "dimension": "spelling",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic misspelling; no client corpus."
+      },
+      "documentId": "conformance-ru-spelling",
+      "segmentId": "segment-1",
+      "text": "Это известный пример текста с ашибкой.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "MORFOLOGIK_RULE_RU_RU",
+            "offset": 30,
+            "length": 7,
+            "matchedText": "ашибкой"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ru-grammar-agreement",
+      "lang": "ru",
+      "dimension": "grammar",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic agreement error; no client corpus."
+      },
+      "documentId": "conformance-ru-grammar",
+      "segmentId": "segment-1",
+      "text": "Это тестовый предложения.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "Unify_Adj_NN_gender",
+            "offset": 4,
+            "length": 20,
+            "matchedText": "тестовый предложения"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ru-punctuation-comma-space",
+      "lang": "ru",
+      "dimension": "punctuation",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic space before comma; no client corpus."
+      },
+      "documentId": "conformance-ru-punctuation",
+      "segmentId": "segment-1",
+      "text": "Я думаю , что он придёт.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "COMMA_PARENTHESIS_WHITESPACE",
+            "offset": 7,
+            "length": 2,
+            "matchedText": " ,"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ru-style-word-repeat",
+      "lang": "ru",
+      "dimension": "style",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic repeated word; no client corpus."
+      },
+      "documentId": "conformance-ru-style",
+      "segmentId": "segment-1",
+      "text": "В этом предложении есть есть слово дважды.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": [
+          {
+            "ruleId": "WORD_REPEAT_RULE",
+            "offset": 19,
+            "length": 9,
+            "matchedText": "есть есть"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ru-clean-sentence",
+      "lang": "ru",
+      "dimension": "clean",
+      "provenance": {
+        "kind": "synthetic",
+        "note": "Synthetic clean control sentence; no client corpus."
+      },
+      "documentId": "conformance-ru-clean",
+      "segmentId": "segment-1",
+      "text": "Это известный пример текста с ошибкой.",
+      "expect": {
+        "coverageStatus": "covered",
+        "capabilityStatus": "supported",
+        "checked": true,
+        "findings": []
+      }
+    }
+  ]
+}

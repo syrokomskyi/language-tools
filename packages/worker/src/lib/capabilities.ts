@@ -1,6 +1,7 @@
 import {
   CAPABILITY_REVISION,
   LANGUAGETOOL_SERVER_VERSION,
+  publicGoldensEvidence,
   type CapabilitiesResponse,
   type LanguageStatus,
 } from "@warpgogol/language-tools";
@@ -51,7 +52,7 @@ function supportedLanguage(lang: "uk" | "de" | "ru") {
       punctuation: true,
     },
     evidence: {
-      publicGoldens: "not-run" as const,
+      publicGoldens: publicGoldensEvidence(CAPABILITY_REVISION),
       privateConformance: "not-run" as const,
     },
   };
