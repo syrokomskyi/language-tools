@@ -59,7 +59,19 @@ function mockContext() {
               status: 200,
               body: JSON.stringify({
                 software: { version: "6.8" },
-                matches: [],
+                matches: [
+                  {
+                    message: "This sentence does not start with an uppercase letter.",
+                    offset: 0,
+                    length: 3,
+                    replacements: [{ value: "Das" }],
+                    rule: {
+                      id: "UPPERCASE_SENTENCE_START",
+                      category: { id: "CASING", name: "Capitalization" },
+                    },
+                    issueType: "typographical",
+                  },
+                ],
               }),
             };
           },
@@ -104,7 +116,20 @@ describe("segment-atomic analysis cache", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(first.map((entry) => entry.cache.status)).toEqual(["miss", "hit"]);
     expect(first[0].cache.artifactId).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(first[0].findings[0]).toMatchObject({
+      matchedText: "das",
+      replacements: ["Das"],
+    });
     expect(objects.size).toBe(1);
+    const [storedArtifact] = objects.values();
+    const storedOuter = JSON.parse(storedArtifact.text) as Record<string, unknown>;
+    expect(storedArtifact.text).not.toContain('"matchedText"');
+    expect(storedArtifact.text).not.toContain('"replacements"');
+    expect(storedOuter.analysis).toMatchObject({
+      encryptedFindings: {
+        schema: "language-tools/encrypted-payload@1",
+      },
+    });
 
     const second = await analyzeSegmentBatch({
       items: [input("s3")],
@@ -118,6 +143,10 @@ describe("segment-atomic analysis cache", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(second[0].cache.status).toBe("hit");
     expect(second[0].cache.artifactId).toBe(first[0].cache.artifactId);
+    expect(second[0].findings[0]).toMatchObject({
+      matchedText: "das",
+      replacements: ["Das"],
+    });
   });
 
   it("partitions cache keys by tenant scope and policy digest without plaintext keys", async () => {

@@ -65,10 +65,30 @@ export function parseVersionedKeyBytes(material: string, keyName: string): Uint8
   return bytes;
 }
 
-export async function hmacSha256Hex(
+export async function deriveHkdfSha256Bytes(options: {
+  keyBytes: Uint8Array<ArrayBuffer>;
+  salt: string;
+  info: string;
+}): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey("raw", options.keyBytes, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new TextEncoder().encode(options.salt) as BufferSource,
+        info: new TextEncoder().encode(options.info) as BufferSource,
+      },
+      key,
+      256,
+    ),
+  );
+}
+
+export async function hmacSha256Bytes(
   keyBytes: Uint8Array<ArrayBuffer>,
   value: string,
-): Promise<string> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const key = await crypto.subtle.importKey(
     "raw",
     keyBytes,
@@ -76,12 +96,17 @@ export async function hmacSha256Hex(
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(value) as BufferSource,
+  return new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value) as BufferSource),
   );
-  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function hmacSha256Hex(
+  keyBytes: Uint8Array<ArrayBuffer>,
+  value: string,
+): Promise<string> {
+  const signature = await hmacSha256Bytes(keyBytes, value);
+  return [...signature].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export async function createWrappedInputKey(kekMaterial: string): Promise<{

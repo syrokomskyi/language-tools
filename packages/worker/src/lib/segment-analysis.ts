@@ -2,6 +2,7 @@ import {
   CAPABILITY_REVISION,
   CONTRACT_VERSION,
   LANGUAGETOOL_SERVER_VERSION,
+  SYNC_CHECK_LIMITS,
   type CheckRequest,
   type Finding,
 } from "@warpgogol/language-tools";
@@ -9,6 +10,9 @@ import { z } from "zod";
 import type { LanguageToolProxyResult } from "../durable-object.js";
 import {
   canonicalJson,
+  decryptPayloadWithDek,
+  encryptPayloadWithDek,
+  deriveHkdfSha256Bytes,
   hmacSha256Hex,
   parseVersionedKeyBytes,
   sha256Hex,
@@ -26,8 +30,11 @@ import { serviceError } from "./service-error.js";
 
 export const BACKEND_POOL_INSTANCE = "instance-0";
 const BACKEND_RPC_TIMEOUT_MS = 150_000;
-const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@1";
+const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
 const CACHE_KEY_SCHEMA = "language-tools/segment-cache-key@1";
+const CACHE_PAYLOAD_SCHEMA = "language-tools/segment-analysis-cache-findings@1";
+const CACHE_AAD_SCHEMA = "language-tools/segment-analysis-cache-aad@1";
+const CACHE_ENCRYPTION_KEY_INFO = "language-tools/cache-encryption-key@1";
 const NORMALIZED_TEXT_FORM = "unicode-identity-1";
 
 export type SegmentAnalysisInput = {
@@ -73,7 +80,7 @@ type SegmentCacheDescriptor = {
   tenantDigest: string;
 };
 
-const canonicalFindingSchema = z.strictObject({
+const cachedFindingSchema = z.strictObject({
   rule: z.strictObject({
     id: z.string().min(1),
     category: z.string().optional(),
@@ -82,16 +89,25 @@ const canonicalFindingSchema = z.strictObject({
   issueType: z.string().optional(),
   offset: z.number().int().nonnegative(),
   length: z.number().int().nonnegative(),
-  matchedText: z.string(),
   matchedTextTruncated: z.boolean().optional(),
-  matchedTextHash: z.string().regex(/^[a-f0-9]{64}$/),
-  replacements: z.array(z.string()),
+  replacements: z.array(z.string()).max(SYNC_CHECK_LIMITS.maxReplacements),
   provenance: z
     .strictObject({
       backend: z.literal("languagetool"),
       serverVersion: z.string(),
     })
     .optional(),
+});
+
+const encryptedPayloadSchema = z.strictObject({
+  schema: z.literal("language-tools/encrypted-payload@1"),
+  nonce: z.string().min(1),
+  ciphertext: z.string().min(1),
+});
+
+const cachePayloadSchema = z.strictObject({
+  schema: z.literal(CACHE_PAYLOAD_SCHEMA),
+  findings: z.array(cachedFindingSchema),
 });
 
 const cacheArtifactSchema = z.strictObject({
@@ -113,7 +129,7 @@ const cacheArtifactSchema = z.strictObject({
   analysis: z.strictObject({
     backend: z.literal("languagetool"),
     serverVersion: z.literal(LANGUAGETOOL_SERVER_VERSION),
-    findings: z.array(canonicalFindingSchema),
+    encryptedFindings: encryptedPayloadSchema,
   }),
 });
 
@@ -122,12 +138,13 @@ export async function analyzeSegmentBatch(options: {
   tenantScope: string;
   ctx: ExecutionContext;
   concurrency: number;
+  cacheConcurrency?: number;
   env?: Env;
   cachePolicyDigest?: string;
 }): Promise<SegmentAnalysisOutput[]> {
   const outputs = new Array<SegmentAnalysisOutput | undefined>(options.items.length);
   const cache = options.env
-    ? createCacheContext({
+    ? await createCacheContext({
         env: options.env,
         policyDigest: requiredCachePolicyDigest(options.cachePolicyDigest),
       })
@@ -183,22 +200,53 @@ export async function analyzeSegmentBatch(options: {
       totalMs: number;
     }
   >();
-  await mapWithConcurrency([...groups.values()], options.concurrency, async (group) => {
-    const first = options.items[group.indexes[0]];
-    const started = performance.now();
-    const cacheRead = await readValidCacheArtifact(options.env as Env, group.descriptor);
-    if (cacheRead.status === "hit") {
-      resolutions.set(group.descriptor.cacheKeyDigest, {
-        canonicalFindings: cacheRead.findings,
-        cache: { status: "hit", artifactId: group.descriptor.artifactId },
-        backendMs: 0,
-        totalMs: performance.now() - started,
-      });
-      return;
+  const lookups = new Map<
+    string,
+    {
+      status: "missing" | "invalid" | "error";
+      started: number;
     }
+  >();
+  const groupValues = [...groups.values()];
+  await mapWithConcurrency(
+    groupValues,
+    Math.max(1, options.cacheConcurrency ?? options.concurrency),
+    async (group) => {
+      const first = options.items[group.indexes[0]];
+      const started = performance.now();
+      const cacheRead = await readValidCacheArtifact({
+        env: options.env as Env,
+        descriptor: group.descriptor,
+        encryptionKeyBytes: cache.encryptionKeyBytes,
+        segmentText: first.segment.text,
+      });
+      if (cacheRead.status === "hit") {
+        resolutions.set(group.descriptor.cacheKeyDigest, {
+          canonicalFindings: cacheRead.findings,
+          cache: { status: "hit", artifactId: group.descriptor.artifactId },
+          backendMs: 0,
+          totalMs: performance.now() - started,
+        });
+        return;
+      }
+      lookups.set(group.descriptor.cacheKeyDigest, {
+        status: cacheRead.status,
+        started,
+      });
+    },
+  );
 
-    const invalidArtifact = cacheRead.status === "invalid";
-    const lookupFailed = cacheRead.status === "error";
+  const missGroups = groupValues.filter(
+    (group) => !resolutions.has(group.descriptor.cacheKeyDigest),
+  );
+  await mapWithConcurrency(missGroups, options.concurrency, async (group) => {
+    const first = options.items[group.indexes[0]];
+    const lookup = lookups.get(group.descriptor.cacheKeyDigest);
+    if (!lookup) {
+      throw new Error("segment cache lookup is missing");
+    }
+    const invalidArtifact = lookup.status === "invalid";
+    const lookupFailed = lookup.status === "error";
     const direct = await analyzeCanonicalBackend({
       item: first,
       ctx: options.ctx,
@@ -206,6 +254,8 @@ export async function analyzeSegmentBatch(options: {
     const write = await writeCacheArtifact({
       env: options.env as Env,
       descriptor: group.descriptor,
+      encryptionKeyBytes: cache.encryptionKeyBytes,
+      segmentText: first.segment.text,
       findings: direct.findings,
     });
     resolutions.set(group.descriptor.cacheKeyDigest, {
@@ -218,7 +268,7 @@ export async function analyzeSegmentBatch(options: {
         ...(lookupFailed ? { lookupFailed: true } : {}),
       },
       backendMs: direct.backendMs,
-      totalMs: performance.now() - started,
+      totalMs: performance.now() - lookup.started,
     });
   });
 
@@ -306,18 +356,25 @@ async function bindOutput(options: {
   };
 }
 
-function createCacheContext(options: { env: Env; policyDigest: string }): {
+async function createCacheContext(options: { env: Env; policyDigest: string }): Promise<{
   keyBytes: Uint8Array<ArrayBuffer>;
+  encryptionKeyBytes: Uint8Array<ArrayBuffer>;
   policyDigest: string;
-} {
+}> {
   const material = options.env.LANGUAGE_TOOLS_CACHE_KEY;
   if (!material) {
     throw new Error(
       "LANGUAGE_TOOLS_CACHE_KEY is required when the evaluation artifact cache is enabled",
     );
   }
+  const keyBytes = parseVersionedKeyBytes(material, "cache key");
   return {
-    keyBytes: parseVersionedKeyBytes(material, "cache key"),
+    keyBytes,
+    encryptionKeyBytes: await deriveHkdfSha256Bytes({
+      keyBytes,
+      salt: CACHE_ARTIFACT_SCHEMA,
+      info: CACHE_ENCRYPTION_KEY_INFO,
+    }),
     policyDigest: options.policyDigest,
   };
 }
@@ -366,15 +423,17 @@ async function describeSegmentCacheKey(options: {
   };
 }
 
-async function readValidCacheArtifact(
-  env: Env,
-  descriptor: SegmentCacheDescriptor,
-): Promise<
+async function readValidCacheArtifact(options: {
+  env: Env;
+  descriptor: SegmentCacheDescriptor;
+  encryptionKeyBytes: Uint8Array<ArrayBuffer>;
+  segmentText: string;
+}): Promise<
   { status: "hit"; findings: CanonicalFinding[] } | { status: "missing" | "invalid" | "error" }
 > {
   let value: unknown;
   try {
-    const object = await env.EVALUATION_ARTIFACTS.get(descriptor.objectKey);
+    const object = await options.env.EVALUATION_ARTIFACTS.get(options.descriptor.objectKey);
     if (!object) {
       return { status: "missing" };
     }
@@ -388,32 +447,66 @@ async function readValidCacheArtifact(
   }
   const artifact = parsed.data;
   if (
-    artifact.cacheKeyDigest !== descriptor.cacheKeyDigest ||
-    canonicalJson(artifact.keyInputs) !== canonicalJson(descriptor.keyInputs)
+    artifact.cacheKeyDigest !== options.descriptor.cacheKeyDigest ||
+    canonicalJson(artifact.keyInputs) !== canonicalJson(options.descriptor.keyInputs)
   ) {
     return { status: "invalid" };
   }
-  return { status: "hit", findings: artifact.analysis.findings };
+
+  let payloadValue: unknown;
+  try {
+    payloadValue = JSON.parse(
+      await decryptPayloadWithDek({
+        payload: artifact.analysis.encryptedFindings,
+        dekBytes: options.encryptionKeyBytes,
+        aad: cacheArtifactAad(options.descriptor),
+      }),
+    );
+  } catch {
+    return { status: "invalid" };
+  }
+  const payload = cachePayloadSchema.safeParse(payloadValue);
+  if (!payload.success) {
+    return { status: "invalid" };
+  }
+  const findings = await hydrateCachedFindings({
+    findings: payload.data.findings,
+    segmentText: options.segmentText,
+  });
+  if (!findings) {
+    return { status: "invalid" };
+  }
+  return { status: "hit", findings };
 }
 
 async function writeCacheArtifact(options: {
   env: Env;
   descriptor: SegmentCacheDescriptor;
+  encryptionKeyBytes: Uint8Array<ArrayBuffer>;
+  segmentText: string;
   findings: CanonicalFinding[];
 }): Promise<{ writeFailed: boolean }> {
-  const artifact = {
-    schema: CACHE_ARTIFACT_SCHEMA,
-    cacheKeyDigest: options.descriptor.cacheKeyDigest,
-    keyInputs: options.descriptor.keyInputs,
-    analysis: {
-      backend: "languagetool" as const,
-      serverVersion: LANGUAGETOOL_SERVER_VERSION,
-      findings: options.findings,
-    },
-  };
-  const bytes = new TextEncoder().encode(canonicalJson(artifact));
-  const sha256 = await sha256Hex(bytes);
   try {
+    const encryptedFindings = await encryptPayloadWithDek({
+      plaintext: canonicalJson({
+        schema: CACHE_PAYLOAD_SCHEMA,
+        findings: options.findings.map(stripCanonicalFindingForCache),
+      }),
+      dekBytes: options.encryptionKeyBytes,
+      aad: cacheArtifactAad(options.descriptor),
+    });
+    const artifact = {
+      schema: CACHE_ARTIFACT_SCHEMA,
+      cacheKeyDigest: options.descriptor.cacheKeyDigest,
+      keyInputs: options.descriptor.keyInputs,
+      analysis: {
+        backend: "languagetool" as const,
+        serverVersion: LANGUAGETOOL_SERVER_VERSION,
+        encryptedFindings,
+      },
+    };
+    const bytes = new TextEncoder().encode(canonicalJson(artifact));
+    const sha256 = await sha256Hex(bytes);
     const written = await options.env.EVALUATION_ARTIFACTS.put(
       options.descriptor.objectKey,
       bytes,
@@ -431,11 +524,63 @@ async function writeCacheArtifact(options: {
     if (written !== null) {
       return { writeFailed: false };
     }
-    const existing = await readValidCacheArtifact(options.env, options.descriptor);
+    const existing = await readValidCacheArtifact({
+      env: options.env,
+      descriptor: options.descriptor,
+      encryptionKeyBytes: options.encryptionKeyBytes,
+      segmentText: options.segmentText,
+    });
     return { writeFailed: existing.status !== "hit" };
   } catch {
     return { writeFailed: true };
   }
+}
+
+function cacheArtifactAad(descriptor: SegmentCacheDescriptor): string {
+  return canonicalJson({
+    schema: CACHE_AAD_SCHEMA,
+    cacheKeyDigest: descriptor.cacheKeyDigest,
+    tenantDigest: descriptor.tenantDigest,
+  });
+}
+
+function stripCanonicalFindingForCache(
+  finding: CanonicalFinding,
+): z.infer<typeof cachedFindingSchema> {
+  const { matchedText, matchedTextHash, ...cached } = finding;
+  void matchedText;
+  void matchedTextHash;
+  return cached;
+}
+
+async function hydrateCachedFindings(options: {
+  findings: z.infer<typeof cachedFindingSchema>[];
+  segmentText: string;
+}): Promise<CanonicalFinding[] | undefined> {
+  const hydrated: CanonicalFinding[] = [];
+  for (const finding of options.findings) {
+    const end = finding.offset + finding.length;
+    if (end > options.segmentText.length) {
+      return undefined;
+    }
+    const exactMatchedText = options.segmentText.slice(finding.offset, end);
+    const matchedText = [...exactMatchedText]
+      .slice(0, SYNC_CHECK_LIMITS.maxMatchedTextChars)
+      .join("");
+    const matchedTextTruncated = matchedText !== exactMatchedText;
+    if (Boolean(finding.matchedTextTruncated) !== matchedTextTruncated) {
+      return undefined;
+    }
+    const { matchedTextTruncated: cachedTruncation, ...withoutTruncation } = finding;
+    void cachedTruncation;
+    hydrated.push({
+      ...withoutTruncation,
+      matchedText,
+      ...(matchedTextTruncated ? { matchedTextTruncated: true } : {}),
+      matchedTextHash: await sha256Hex(exactMatchedText),
+    });
+  }
+  return hydrated;
 }
 
 async function callLanguageTool(options: {
