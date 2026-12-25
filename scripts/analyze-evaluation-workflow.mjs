@@ -110,6 +110,20 @@ const summary = {
     end: workflow.end,
     stepCount: workflow.step_count,
     output: publicWorkflowOutput(workflow.output),
+    nonChunkSteps: steps
+      .filter((step) => !step.name?.startsWith("analyze-input-chunk-"))
+      .map((step) => ({
+        name: step.name,
+        type: step.type,
+        start: step.start,
+        end: step.end,
+        durationSeconds:
+          Number.isFinite(Date.parse(step.start)) && Number.isFinite(Date.parse(step.end))
+            ? round((Date.parse(step.end) - Date.parse(step.start)) / 1000)
+            : undefined,
+        attempts: Array.isArray(step.attempts) ? step.attempts.length : undefined,
+        success: step.success,
+      })),
   },
   inputModel,
   execution,
