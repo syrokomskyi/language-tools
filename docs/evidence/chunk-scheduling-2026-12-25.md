@@ -453,6 +453,8 @@ This evidence closes the queue-aware chunk-scheduling blocker at isolated-dev me
 
 All artifacts are local ignored measurement artifacts with mode `0600`; hashes below are SHA-256. Artifacts contain counts, hashes, metadata, workflow/cache evidence, or encrypted-object references as documented. The create artifact necessarily contains the local plaintext measurement corpus and remains local-only.
 
+Paths in the table are the original session-relative measurement paths. After Forge session teardown, the byte-identical preserved copies live under `artifacts/session-archives/auto-session-261225-01-queue-aware-scheduling/` in the primary checkout (for example, `artifacts/measurements/x` is preserved as `artifacts/session-archives/auto-session-261225-01-queue-aware-scheduling/artifacts/measurements/x`). The hashes apply to those preserved file bytes.
+
 | artifact                                                                                         | sha256                                                             |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | `artifacts/measurements/schedule-baseline-container-active-usage-replay-20261225t0845z.json`     | `3954aaaba1c678c92a58563a4310a96ae90ab680633982be8f035791eaca6840` |
