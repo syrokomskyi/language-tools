@@ -14,27 +14,30 @@ The public HTTP surface is intentionally small. `/` is a static engineering land
 
 ## Current implementation state
 
-Implemented in the platform-kernel slice:
+Implemented in the current isolated-dev slice:
 
 - `GET /v1/health`;
 - `GET /v1/capabilities`;
 - `POST /v1/check` with bounded synchronous input;
+- `POST /v1/evaluations` and `GET /v1/evaluations/{evaluationId}` for bounded asynchronous evaluations;
+- encrypted ephemeral evaluation input artifacts, D1 lifecycle metadata, Workflow execution, and application-immutable R2 evidence artifacts;
+- editorial policy suppression, coverage policy enforcement, baseline diffing, deterministic digests, tenant-scoped finding fingerprints, and fail-closed mechanical verdicts;
+- idempotent asynchronous creation, exact consumer-scoped evaluation lookup checks, and scheduled input/evidence retention cleanup;
 - segment-atomic mixed-language analysis for `uk`, `de`, and `ru`;
 - explicit unsupported-language coverage facts, currently including honest `uz` non-coverage;
 - closed detail levels `minimal`, `standard`, and `diagnostic`;
 - zero-retention sync processing and exact matched substrings bounded to 256 Unicode code points in findings;
 - Cloudflare Access service-token authentication with manual `Cf-Access-Jwt-Assertion` validation when configured;
-- measured scale-to-zero container coordination with bounded concurrency, typed Durable Object RPC, and readiness/provenance probes;
+- scale-to-zero-oriented container coordination with bounded concurrency, typed Durable Object RPC, readiness/provenance probes, and repeated isolated-dev scale-down observations including one after the async slice;
 - deterministic build inputs for the LanguageTool upstream commit and container base-image digests;
 - applied isolated-dev Access service token/policy/application, Worker/Container deployment, and custom-hostname evidence for `dev.language.warpgogol.com`;
-- initial isolated-dev memory/CPU/allocation/cost-input telemetry, Workers Observability smoke evidence, scale-to-zero evidence, and rollback smoke evidence.
+- initial isolated-dev memory/CPU/allocation/cost-input telemetry, Workers Observability smoke evidence, historical scale-to-zero evidence, and rollback smoke evidence.
 
 Not implemented yet:
 
-- asynchronous `/v1/evaluations` and Workflow execution;
-- tenant-scoped result/cache artifacts;
-- editorial policy execution and baseline diffing;
-- D1/R2 evidence persistence;
+- tenant-scoped cache artifacts;
+- chunked/full-corpus asynchronous execution and artifact/reference input bundles;
+- semantic release diffing;
 - production Access application/service-token provisioning;
 - production Worker/Container/DNS deployment;
 - production numeric capacity/rate/cost thresholds and a production rollback runbook;
@@ -83,6 +86,8 @@ Access is simulated locally through the `access.dev` configuration with a servic
 
 Without those values, JWT-bearing requests fail closed as `access_misconfigured`.
 
+Asynchronous evaluations additionally require the `LANGUAGE_TOOLS_INPUT_KEK` runtime secret. Local development materializes a random v1 key in gitignored `packages/worker/.dev.vars` with mode `0600` when no valid key is already supplied; the value is never printed. Isolated-dev provisioning generates or reuses `artifacts/provisioning/dev-worker-secrets.env` with mode `0600` and uploads it through `cf deploy --secrets-file`; both secret files are gitignored and must never be committed. Rotating or losing a key while encrypted inputs are still active can make those inputs undecryptable, so rotation must be deliberate even though input artifacts are short-lived.
+
 ## Verification
 
 ```sh
@@ -94,7 +99,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence and `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev remote evidence and remaining gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, and `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence and remaining gaps.
 
 Container evidence build:
 
