@@ -81,7 +81,7 @@ export default defineConfig(({ mode }) => {
         EvaluationWorkflow: exports.workflow({
           name: `${workerName}-evaluations`,
           limits: { steps: 1_000 },
-          concurrency: { limit: 2 },
+          concurrency: { limit: 1 },
           defaultRetention: {
             successRetention: "3 days",
             errorRetention: "7 days",

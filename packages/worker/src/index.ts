@@ -69,7 +69,7 @@ export default {
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      cleanupEvaluationRetention(env)
+      cleanupEvaluationRetention(env, new Date(), ctx)
         .then((summary) => {
           console.log("Evaluation retention cleanup completed", summary);
         })
@@ -435,7 +435,21 @@ async function createEvaluation(options: {
   };
 
   try {
-    await insertEvaluationJob(options.env, job);
+    const insertion = await insertEvaluationJob(options.env, job);
+    if (!insertion.inserted) {
+      throw serviceError(
+        429,
+        "rate_limited",
+        "Evaluation admission limit is currently saturated; retry after an active evaluation completes.",
+        true,
+        {
+          scope: insertion.scope,
+          limit: insertion.limit,
+          max: insertion.max,
+          inflightStatuses: ["queued", "running"],
+        },
+      );
+    }
   } catch (error) {
     if (artifactRecord) {
       await releaseEvaluationInputArtifactReservation({

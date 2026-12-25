@@ -286,6 +286,7 @@ export async function analyzeEvaluationChunk(options: {
     ctx: options.ctx,
     concurrency: EVALUATION_ANALYSIS_CONCURRENCY,
     cacheConcurrency: EVALUATION_CACHE_LOOKUP_CONCURRENCY,
+    backendSaturation: "retry",
     ...(options.env
       ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
       : {}),

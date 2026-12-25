@@ -1,4 +1,20 @@
-import type { EvaluationStatus } from "@warpgogol/language-tools";
+import { EVALUATION_ADMISSION_LIMITS, type EvaluationStatus } from "@warpgogol/language-tools";
+
+export type InsertEvaluationJobResult =
+  | { inserted: true }
+  | {
+      inserted: false;
+      scope: "tenant" | "global";
+      limit: "maxInflightEvaluationsPerTenant" | "maxInflightEvaluationsGlobal";
+      max: number;
+      tenantInflight: number;
+      globalInflight: number;
+    };
+
+export type StaleActiveEvaluationJob = {
+  evaluationId: string;
+  workflowInstanceId: string;
+};
 
 export type EvaluationJobRecord = {
   evaluationId: string;
@@ -25,6 +41,14 @@ export type EvaluationJobRecord = {
 };
 
 export type EvaluationInputArtifactStatus = "sealed" | "consumed" | "deleted";
+
+export type EvaluationInputArtifactRetentionState = {
+  artifactKey: string;
+  status: EvaluationInputArtifactStatus;
+  expiresAt: string;
+  consumedEvaluationId?: string;
+  evaluationStatus?: EvaluationStatus;
+};
 
 export type EvaluationInputArtifactRecord = {
   artifactId: string;
@@ -68,6 +92,14 @@ type EvaluationInputArtifactRow = {
   document_count: number;
   char_count: number;
   consumed_evaluation_id: string | null;
+};
+
+type EvaluationInputArtifactRetentionRow = {
+  artifact_key: string;
+  status: EvaluationInputArtifactStatus;
+  expires_at: string;
+  consumed_evaluation_id: string | null;
+  evaluation_status: EvaluationStatus | null;
 };
 
 type EvaluationRow = {
@@ -140,6 +172,10 @@ async function createEvaluationSchema(env: Env): Promise<void> {
        ON evaluations (tenant_scope, created_at)`,
   ).run();
   await env.EVALUATION_DB.prepare(
+    `CREATE INDEX IF NOT EXISTS evaluations_status_tenant
+       ON evaluations (status, tenant_scope)`,
+  ).run();
+  await env.EVALUATION_DB.prepare(
     `CREATE TABLE IF NOT EXISTS evaluation_input_artifacts (
       artifact_id TEXT PRIMARY KEY,
       tenant_scope TEXT NOT NULL,
@@ -173,14 +209,24 @@ async function createEvaluationSchema(env: Env): Promise<void> {
   ).run();
 }
 
-export async function insertEvaluationJob(env: Env, job: EvaluationJobRecord): Promise<void> {
+export async function insertEvaluationJob(
+  env: Env,
+  job: EvaluationJobRecord,
+): Promise<InsertEvaluationJobResult> {
   await ensureEvaluationSchema(env);
-  await env.EVALUATION_DB.prepare(
+  const result = await env.EVALUATION_DB.prepare(
     `INSERT INTO evaluations (
       evaluation_id, tenant_scope, tenant_namespace, status, created_at, detail_level,
       input_digest, request_digest, idempotency_key, input_artifact_key, result_artifact_key,
       input_bytes, segment_count, document_count, workflow_instance_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE (SELECT COUNT(*)
+             FROM evaluations
+            WHERE tenant_scope = ? AND status IN ('queued', 'running')) < ?
+      AND (SELECT COUNT(*)
+             FROM evaluations
+            WHERE status IN ('queued', 'running')) < ?`,
   )
     .bind(
       job.evaluationId,
@@ -198,8 +244,47 @@ export async function insertEvaluationJob(env: Env, job: EvaluationJobRecord): P
       job.segmentCount,
       job.documentCount,
       job.workflowInstanceId,
+      job.tenantScope,
+      EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant,
+      EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
     )
     .run();
+  if (Number(result.meta.changes ?? 0) === 1) {
+    return { inserted: true };
+  }
+
+  const counts = await countInflightEvaluations(env, job.tenantScope);
+  const tenantLimited =
+    counts.tenantInflight >= EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant;
+  return {
+    inserted: false,
+    scope: tenantLimited ? "tenant" : "global",
+    limit: tenantLimited ? "maxInflightEvaluationsPerTenant" : "maxInflightEvaluationsGlobal",
+    max: tenantLimited
+      ? EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant
+      : EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
+    tenantInflight: counts.tenantInflight,
+    globalInflight: counts.globalInflight,
+  };
+}
+
+export async function countInflightEvaluations(
+  env: Env,
+  tenantScope: string,
+): Promise<{ tenantInflight: number; globalInflight: number }> {
+  await ensureEvaluationSchema(env);
+  const row = await env.EVALUATION_DB.prepare(
+    `SELECT COALESCE(SUM(CASE WHEN tenant_scope = ? THEN 1 ELSE 0 END), 0) AS tenant_inflight,
+            COUNT(*) AS global_inflight
+       FROM evaluations
+      WHERE status IN ('queued', 'running')`,
+  )
+    .bind(tenantScope)
+    .first<{ tenant_inflight: number | string; global_inflight: number | string }>();
+  return {
+    tenantInflight: Number(row?.tenant_inflight ?? 0),
+    globalInflight: Number(row?.global_inflight ?? 0),
+  };
 }
 
 export async function getEvaluationJob(
@@ -225,6 +310,48 @@ export async function getEvaluationJobById(
     .bind(evaluationId)
     .first<EvaluationRow>();
   return row ? rowToJob(row) : undefined;
+}
+
+export async function listEvaluationJobStatuses(
+  env: Env,
+  evaluationIds: string[],
+): Promise<Map<string, EvaluationStatus>> {
+  const statuses = new Map<string, EvaluationStatus>();
+  if (evaluationIds.length === 0) {
+    return statuses;
+  }
+  await ensureEvaluationSchema(env);
+  for (let offset = 0; offset < evaluationIds.length; offset += 100) {
+    const batch = evaluationIds.slice(offset, offset + 100);
+    const placeholders = batch.map(() => "?").join(", ");
+    const rows = await env.EVALUATION_DB.prepare(
+      `SELECT evaluation_id, status FROM evaluations WHERE evaluation_id IN (${placeholders})`,
+    )
+      .bind(...batch)
+      .all<{ evaluation_id: string; status: EvaluationStatus }>();
+    for (const row of rows.results) {
+      statuses.set(row.evaluation_id, row.status);
+    }
+  }
+  return statuses;
+}
+
+export async function listStaleActiveEvaluationJobs(
+  env: Env,
+  activeCutoffIso: string,
+): Promise<StaleActiveEvaluationJob[]> {
+  await ensureEvaluationSchema(env);
+  const rows = await env.EVALUATION_DB.prepare(
+    `SELECT evaluation_id, workflow_instance_id
+       FROM evaluations
+      WHERE status IN ('queued', 'running') AND created_at < ?`,
+  )
+    .bind(activeCutoffIso)
+    .all<{ evaluation_id: string; workflow_instance_id: string }>();
+  return rows.results.map((row) => ({
+    evaluationId: row.evaluation_id,
+    workflowInstanceId: row.workflow_instance_id,
+  }));
 }
 
 export async function findEvaluationJobByIdempotency(
@@ -439,6 +566,44 @@ export async function markEvaluationInputArtifactsDeletedByKeys(options: {
     changed += Number(result.meta.changes ?? 0);
   }
   return changed;
+}
+
+export async function listEvaluationInputArtifactRetentionStates(
+  env: Env,
+  artifactKeys: string[],
+): Promise<Map<string, EvaluationInputArtifactRetentionState>> {
+  const states = new Map<string, EvaluationInputArtifactRetentionState>();
+  if (artifactKeys.length === 0) {
+    return states;
+  }
+  await ensureEvaluationSchema(env);
+  for (let offset = 0; offset < artifactKeys.length; offset += 100) {
+    const batch = artifactKeys.slice(offset, offset + 100);
+    const placeholders = batch.map(() => "?").join(", ");
+    const rows = await env.EVALUATION_DB.prepare(
+      `SELECT artifact.artifact_key,
+              artifact.status,
+              artifact.expires_at,
+              artifact.consumed_evaluation_id,
+              evaluation.status AS evaluation_status
+         FROM evaluation_input_artifacts artifact
+         LEFT JOIN evaluations evaluation
+           ON evaluation.evaluation_id = artifact.consumed_evaluation_id
+        WHERE artifact.artifact_key IN (${placeholders})`,
+    )
+      .bind(...batch)
+      .all<EvaluationInputArtifactRetentionRow>();
+    for (const row of rows.results) {
+      states.set(row.artifact_key, {
+        artifactKey: row.artifact_key,
+        status: row.status,
+        expiresAt: row.expires_at,
+        ...(row.consumed_evaluation_id ? { consumedEvaluationId: row.consumed_evaluation_id } : {}),
+        ...(row.evaluation_status ? { evaluationStatus: row.evaluation_status } : {}),
+      });
+    }
+  }
+  return states;
 }
 
 export async function deleteExpiredEvaluationInputArtifactRows(

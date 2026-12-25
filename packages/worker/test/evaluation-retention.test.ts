@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanupEvaluationRetention,
+  evaluationEphemeralInputObjectDeletable,
+  evaluationInputArtifactObjectDeletable,
   INPUT_ARTIFACT_RETENTION_MS,
   RESULT_ARTIFACT_RETENTION_MS,
   CACHE_ARTIFACT_RETENTION_MS,
 } from "../src/lib/evaluation-retention.js";
 
-function retentionFixture() {
+type RetentionRow = {
+  artifact_key: string;
+  status: "sealed" | "consumed" | "deleted";
+  expires_at: string;
+  consumed_evaluation_id: string | null;
+  evaluation_status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | null;
+};
+
+function retentionFixture(retentionRows: RetentionRow[] = []) {
   const now = new Date("2026-12-25T00:00:00.000Z");
   const objects = [
     {
@@ -76,6 +86,7 @@ function retentionFixture() {
           bind(...values: unknown[]) {
             return {
               run: () => run(values),
+              all: async () => ({ results: retentionRows }),
             };
           },
           run: () => run(),
@@ -114,5 +125,89 @@ describe("cleanupEvaluationRetention", () => {
       fixture.sql.some((query) => query.includes("DELETE FROM evaluation_input_artifacts")),
     ).toBe(true);
     expect(fixture.params.at(-1)).toEqual(["2025-12-25T00:00:00.000Z"]);
+  });
+});
+
+describe("evaluationEphemeralInputObjectDeletable", () => {
+  it("preserves inline input and encrypted chunk artifacts while the evaluation is inflight", () => {
+    expect(evaluationEphemeralInputObjectDeletable("queued")).toBe(false);
+    expect(evaluationEphemeralInputObjectDeletable("running")).toBe(false);
+  });
+
+  it("deletes ephemeral input artifacts for terminal or missing evaluation metadata", () => {
+    expect(evaluationEphemeralInputObjectDeletable("succeeded")).toBe(true);
+    expect(evaluationEphemeralInputObjectDeletable("failed")).toBe(true);
+    expect(evaluationEphemeralInputObjectDeletable("cancelled")).toBe(true);
+    expect(evaluationEphemeralInputObjectDeletable(undefined)).toBe(true);
+  });
+});
+
+describe("evaluationInputArtifactObjectDeletable", () => {
+  const nowIso = "2026-12-25T00:00:00.000Z";
+
+  it("deletes expired sealed and orphaned artifacts", () => {
+    expect(
+      evaluationInputArtifactObjectDeletable(
+        {
+          artifactKey: "input/artifacts/inb_old.encrypted.json",
+          status: "sealed",
+          expiresAt: nowIso,
+        },
+        nowIso,
+      ),
+    ).toBe(true);
+    expect(evaluationInputArtifactObjectDeletable(undefined, nowIso)).toBe(true);
+  });
+
+  it("preserves a consumed artifact while its consuming evaluation is inflight", () => {
+    for (const evaluationStatus of ["queued", "running"] as const) {
+      expect(
+        evaluationInputArtifactObjectDeletable(
+          {
+            artifactKey: "input/artifacts/inb_active.encrypted.json",
+            status: "consumed",
+            expiresAt: "2026-12-24T00:00:00.000Z",
+            consumedEvaluationId: "eval_active",
+            evaluationStatus,
+          },
+          nowIso,
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it("deletes consumed artifacts once the consuming evaluation is terminal or missing", () => {
+    for (const evaluationStatus of ["succeeded", "failed", "cancelled", undefined] as const) {
+      expect(
+        evaluationInputArtifactObjectDeletable(
+          {
+            artifactKey: "input/artifacts/inb_terminal.encrypted.json",
+            status: "consumed",
+            expiresAt: "2026-12-24T00:00:00.000Z",
+            consumedEvaluationId: "eval_terminal",
+            ...(evaluationStatus ? { evaluationStatus } : {}),
+          },
+          nowIso,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("does not delete a consumed input artifact object during retention while the evaluation is running", async () => {
+    const key = "input/artifacts/inb_old.encrypted.json";
+    const fixture = retentionFixture([
+      {
+        artifact_key: key,
+        status: "consumed",
+        expires_at: "2026-12-24T00:00:00.000Z",
+        consumed_evaluation_id: "eval_active",
+        evaluation_status: "running",
+      },
+    ]);
+
+    const summary = await cleanupEvaluationRetention(fixture.env, fixture.now);
+
+    expect(summary.inputBundleArtifactsDeleted).toBe(0);
+    expect(fixture.deletedKeys).not.toContainEqual([key]);
   });
 });

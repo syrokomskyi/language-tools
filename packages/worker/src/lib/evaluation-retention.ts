@@ -1,7 +1,12 @@
+import type { EvaluationStatus } from "@warpgogol/language-tools";
 import {
   deleteExpiredEvaluationInputArtifactRows,
   ensureEvaluationSchema,
+  listEvaluationInputArtifactRetentionStates,
+  listEvaluationJobStatuses,
+  listStaleActiveEvaluationJobs,
   markEvaluationInputArtifactsDeletedByKeys,
+  type EvaluationInputArtifactRetentionState,
 } from "./evaluation-store.js";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -23,6 +28,7 @@ export type EvaluationRetentionCleanupSummary = {
 export async function cleanupEvaluationRetention(
   env: Env,
   now = new Date(),
+  ctx?: ExecutionContext,
 ): Promise<EvaluationRetentionCleanupSummary> {
   const nowMs = now.getTime();
   const inputCutoffMs = nowMs - INPUT_ARTIFACT_RETENTION_MS;
@@ -34,12 +40,9 @@ export async function cleanupEvaluationRetention(
     env,
     new Date(inputCutoffMs).toISOString(),
     now.toISOString(),
+    ctx,
   );
-  const inputArtifactsDeleted = await deleteExpiredObjects(
-    env,
-    "input/evaluations/",
-    inputCutoffMs,
-  );
+  const inputArtifactsDeleted = await deleteExpiredEvaluationInputObjects(env, inputCutoffMs);
   const inputBundleArtifactsDeleted = await deleteExpiredInputBundleArtifacts(
     env,
     inputCutoffMs,
@@ -76,6 +79,52 @@ export async function cleanupEvaluationRetention(
   };
 }
 
+async function deleteExpiredEvaluationInputObjects(env: Env, cutoffMs: number): Promise<number> {
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const listed = await env.EVALUATION_ARTIFACTS.list({
+      prefix: "input/evaluations/",
+      cursor,
+      limit: 1_000,
+    });
+    const keys = listed.objects
+      .filter((object) => object.uploaded.getTime() < cutoffMs)
+      .map((object) => object.key);
+    if (keys.length > 0) {
+      const evaluationIds = [
+        ...new Set(
+          keys
+            .map((key) => evaluationIdFromInputObjectKey(key))
+            .filter((value): value is string => value !== undefined),
+        ),
+      ];
+      const statuses = await listEvaluationJobStatuses(env, evaluationIds);
+      const deletableKeys = keys.filter((key) =>
+        evaluationEphemeralInputObjectDeletable(
+          statuses.get(evaluationIdFromInputObjectKey(key) ?? ""),
+        ),
+      );
+      if (deletableKeys.length > 0) {
+        await env.EVALUATION_ARTIFACTS.delete(deletableKeys);
+        deleted += deletableKeys.length;
+      }
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  return deleted;
+}
+
+function evaluationIdFromInputObjectKey(key: string): string | undefined {
+  return /^input\/evaluations\/([^/]+)\//.exec(key)?.[1];
+}
+
+export function evaluationEphemeralInputObjectDeletable(
+  status: EvaluationStatus | undefined,
+): boolean {
+  return status !== "queued" && status !== "running";
+}
+
 async function deleteExpiredInputBundleArtifacts(
   env: Env,
   cutoffMs: number,
@@ -93,25 +142,57 @@ async function deleteExpiredInputBundleArtifacts(
       .filter((object) => object.uploaded.getTime() < cutoffMs)
       .map((object) => object.key);
     if (keys.length > 0) {
-      await env.EVALUATION_ARTIFACTS.delete(keys);
-      await markEvaluationInputArtifactsDeletedByKeys({
-        env,
-        artifactKeys: keys,
-        deletedAt: deletedAtIso,
-      });
-      deleted += keys.length;
+      const states = await listEvaluationInputArtifactRetentionStates(env, keys);
+      const deletableKeys = keys.filter((key) =>
+        evaluationInputArtifactObjectDeletable(states.get(key), deletedAtIso),
+      );
+      if (deletableKeys.length > 0) {
+        await env.EVALUATION_ARTIFACTS.delete(deletableKeys);
+        await markEvaluationInputArtifactsDeletedByKeys({
+          env,
+          artifactKeys: deletableKeys,
+          deletedAt: deletedAtIso,
+        });
+        deleted += deletableKeys.length;
+      }
     }
     cursor = listed.truncated ? listed.cursor : undefined;
   } while (cursor);
   return deleted;
 }
 
+export function evaluationInputArtifactObjectDeletable(
+  state: EvaluationInputArtifactRetentionState | undefined,
+  nowIso: string,
+): boolean {
+  if (!state) {
+    return true;
+  }
+  if (state.status === "sealed") {
+    return state.expiresAt <= nowIso;
+  }
+  if (state.status === "deleted") {
+    return true;
+  }
+  return state.evaluationStatus !== "queued" && state.evaluationStatus !== "running";
+}
+
 async function failStaleActiveJobs(
   env: Env,
   activeCutoffIso: string,
   completedAtIso: string,
+  ctx?: ExecutionContext,
 ): Promise<number> {
   await ensureEvaluationSchema(env);
+  const staleJobs = await listStaleActiveEvaluationJobs(env, activeCutoffIso);
+  if (ctx) {
+    for (const job of staleJobs) {
+      await (async () => {
+        const instance = await ctx.exports.EvaluationWorkflow.get(job.workflowInstanceId);
+        await instance.terminate();
+      })().catch(() => undefined);
+    }
+  }
   const result = await env.EVALUATION_DB.prepare(
     `UPDATE evaluations
        SET status = 'failed',

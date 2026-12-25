@@ -303,3 +303,81 @@ describe("segment-atomic analysis cache", () => {
     expect(upstreamCalls).toHaveLength(4);
   });
 });
+
+describe("backend saturation admission", () => {
+  function contextWithBackendResults(results: Array<Record<string, unknown>>) {
+    let calls = 0;
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async () => {
+              const result = results[Math.min(calls, results.length - 1)];
+              calls += 1;
+              return result;
+            },
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+    return {
+      ctx,
+      calls: () => calls,
+    };
+  }
+
+  function successfulBackendResult() {
+    return {
+      ok: true,
+      status: 200,
+      body: JSON.stringify({
+        software: { version: "6.8" },
+        matches: [],
+      }),
+    };
+  }
+
+  it("keeps synchronous analysis fail-fast when backend concurrency is saturated", async () => {
+    const backend = contextWithBackendResults([
+      { ok: false, code: "backend_concurrency_saturated" },
+    ]);
+
+    await expect(
+      analyzeSegmentBatch({
+        items: [input("s1")],
+        tenantScope: "service-token.access\u001fwarpgogol",
+        ctx: backend.ctx,
+        concurrency: 1,
+      }),
+    ).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      retryable: true,
+      details: {
+        backend: "languagetool",
+        limit: "maxConcurrentBackendRequests",
+        max: 4,
+        saturationBehavior: "fail-fast",
+      },
+    });
+    expect(backend.calls()).toBe(1);
+  });
+
+  it("retries transient backend saturation for evaluation analysis before surfacing typed exhaustion", async () => {
+    const backend = contextWithBackendResults([
+      { ok: false, code: "backend_concurrency_saturated" },
+      successfulBackendResult(),
+    ]);
+
+    const result = await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.access\u001fwarpgogol",
+      ctx: backend.ctx,
+      concurrency: 1,
+      backendSaturation: "retry",
+    });
+
+    expect(result[0].findings).toEqual([]);
+    expect(backend.calls()).toBe(2);
+  });
+});

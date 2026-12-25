@@ -24,6 +24,15 @@ export const EVALUATION_LIMITS = Object.freeze({
   maxFindings: 5_000,
 });
 
+export const EVALUATION_ADMISSION_LIMITS = Object.freeze({
+  maxInflightEvaluationsPerTenant: 2,
+  maxInflightEvaluationsGlobal: 4,
+});
+
+export const BACKEND_ADMISSION_LIMITS = Object.freeze({
+  maxConcurrentRequests: 4,
+});
+
 export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;
 export const LANGUAGE_STATUSES = [
   "verified",

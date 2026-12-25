@@ -1,4 +1,5 @@
 import {
+  BACKEND_ADMISSION_LIMITS,
   CAPABILITY_REVISION,
   CONTRACT_VERSION,
   LANGUAGETOOL_SERVER_VERSION,
@@ -30,6 +31,9 @@ import { serviceError } from "./service-error.js";
 
 export const BACKEND_POOL_INSTANCE = "instance-0";
 const BACKEND_RPC_TIMEOUT_MS = 150_000;
+const BACKEND_SATURATION_RETRY_ATTEMPTS = 12;
+const BACKEND_SATURATION_INITIAL_DELAY_MS = 100;
+const BACKEND_SATURATION_MAX_DELAY_MS = 1_000;
 const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
 const CACHE_KEY_SCHEMA = "language-tools/segment-cache-key@1";
 const CACHE_PAYLOAD_SCHEMA = "language-tools/segment-analysis-cache-findings@1";
@@ -139,9 +143,11 @@ export async function analyzeSegmentBatch(options: {
   ctx: ExecutionContext;
   concurrency: number;
   cacheConcurrency?: number;
+  backendSaturation?: "fail-fast" | "retry";
   env?: Env;
   cachePolicyDigest?: string;
 }): Promise<SegmentAnalysisOutput[]> {
+  const backendSaturation = options.backendSaturation ?? "fail-fast";
   const outputs = new Array<SegmentAnalysisOutput | undefined>(options.items.length);
   const cache = options.env
     ? await createCacheContext({
@@ -156,6 +162,7 @@ export async function analyzeSegmentBatch(options: {
       const direct = await analyzeCanonicalBackend({
         item,
         ctx: options.ctx,
+        saturationBehavior: backendSaturation,
       });
       outputs[index] = await bindOutput({
         input: item,
@@ -250,6 +257,7 @@ export async function analyzeSegmentBatch(options: {
     const direct = await analyzeCanonicalBackend({
       item: first,
       ctx: options.ctx,
+      saturationBehavior: backendSaturation,
     });
     const write = await writeCacheArtifact({
       env: options.env as Env,
@@ -316,12 +324,14 @@ export const syncCachePolicyDigest = analysisCachePolicyDigest;
 async function analyzeCanonicalBackend(options: {
   item: SegmentAnalysisInput;
   ctx: ExecutionContext;
+  saturationBehavior: "fail-fast" | "retry";
 }): Promise<{ findings: CanonicalFinding[]; backendMs: number }> {
   const backendStarted = performance.now();
   const payload = await callLanguageTool({
     segment: options.item.segment,
     backendCode: options.item.backendCode,
     ctx: options.ctx,
+    saturationBehavior: options.saturationBehavior,
   });
   const backendMs = performance.now() - backendStarted;
   const findings = await normalizeLanguageToolResponseCanonical({
@@ -587,72 +597,112 @@ async function callLanguageTool(options: {
   segment: CheckRequest["segments"][number];
   backendCode: LanguageToolBackendCode;
   ctx: ExecutionContext;
+  saturationBehavior: "fail-fast" | "retry";
 }): Promise<unknown> {
   const backend = options.ctx.exports.LanguageToolBackend.getByName(BACKEND_POOL_INSTANCE);
-  let proxied: LanguageToolProxyResult;
   try {
-    proxied = await withTimeout<LanguageToolProxyResult>(
-      backend.proxyLanguageToolCheck(
-        languageToolRequestBody(options.segment.text, options.backendCode),
-      ),
-      BACKEND_RPC_TIMEOUT_MS,
-    );
-  } catch {
-    disposeRpcValue(backend);
-    throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
-      backend: "languagetool",
-    });
-  }
-
-  try {
-    if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
-      throw serviceError(
-        429,
-        "rate_limited",
-        "Language backend concurrency limit is currently saturated.",
-        true,
-        {
+    for (let attempt = 0; ; attempt += 1) {
+      let proxied: LanguageToolProxyResult;
+      try {
+        proxied = await withTimeout<LanguageToolProxyResult>(
+          backend.proxyLanguageToolCheck(
+            languageToolRequestBody(options.segment.text, options.backendCode),
+          ),
+          BACKEND_RPC_TIMEOUT_MS,
+        );
+      } catch {
+        throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
           backend: "languagetool",
-        },
-      );
-    }
+        });
+      }
 
-    if (!proxied.ok) {
-      throw serviceError(503, "backend_unavailable", "Language backend request failed.", true, {
-        backend: "languagetool",
-      });
-    }
+      let retrySaturation = false;
+      try {
+        if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
+          retrySaturation =
+            options.saturationBehavior === "retry" && attempt < BACKEND_SATURATION_RETRY_ATTEMPTS;
+          if (!retrySaturation) {
+            throw serviceError(
+              429,
+              "rate_limited",
+              "Language backend concurrency limit is currently saturated.",
+              true,
+              {
+                backend: "languagetool",
+                limit: "maxConcurrentBackendRequests",
+                max: BACKEND_ADMISSION_LIMITS.maxConcurrentRequests,
+                saturationBehavior:
+                  options.saturationBehavior === "retry" ? "retry-exhausted" : "fail-fast",
+                ...(options.saturationBehavior === "retry"
+                  ? { retryAttempts: BACKEND_SATURATION_RETRY_ATTEMPTS }
+                  : {}),
+              },
+            );
+          }
+        }
 
-    if (proxied.status !== 200) {
-      throw serviceError(
-        503,
-        "backend_unavailable",
-        "Language backend did not complete analysis.",
-        true,
-        {
-          backend: "languagetool",
-          backendStatus: proxied.status,
-        },
-      );
-    }
+        if (!retrySaturation) {
+          if (!proxied.ok) {
+            throw serviceError(
+              503,
+              "backend_unavailable",
+              "Language backend request failed.",
+              true,
+              {
+                backend: "languagetool",
+              },
+            );
+          }
 
-    try {
-      return JSON.parse(proxied.body);
-    } catch {
-      throw serviceError(
-        503,
-        "backend_unavailable",
-        "Language backend returned invalid JSON.",
-        true,
-        {
-          backend: "languagetool",
-        },
-      );
+          if (proxied.status !== 200) {
+            throw serviceError(
+              503,
+              "backend_unavailable",
+              "Language backend did not complete analysis.",
+              true,
+              {
+                backend: "languagetool",
+                backendStatus: proxied.status,
+              },
+            );
+          }
+
+          try {
+            return JSON.parse(proxied.body);
+          } catch {
+            throw serviceError(
+              503,
+              "backend_unavailable",
+              "Language backend returned invalid JSON.",
+              true,
+              {
+                backend: "languagetool",
+              },
+            );
+          }
+        }
+      } finally {
+        disposeRpcValue(proxied);
+      }
+
+      if (retrySaturation) {
+        await sleep(backendSaturationDelayMs(attempt));
+      }
     }
   } finally {
-    disposeRpcValue(proxied);
     disposeRpcValue(backend);
   }
+}
+
+function backendSaturationDelayMs(attempt: number): number {
+  return Math.min(
+    BACKEND_SATURATION_INITIAL_DELAY_MS * 2 ** attempt,
+    BACKEND_SATURATION_MAX_DELAY_MS,
+  );
+}
+
+async function sleep(durationMs: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, durationMs));
 }
 
 function assertOutput(value: SegmentAnalysisOutput | undefined): SegmentAnalysisOutput {
