@@ -36,6 +36,21 @@ describe("checkRequestSchema", () => {
     expect(result.success).toBe(false);
   });
 
+  it("rejects duplicate segment ids in one document", () => {
+    const result = checkRequestSchema.safeParse({
+      schema: "language-tools/check-request@1",
+      tenantNamespace: "warpgogol",
+      documentId: "doc-1",
+      lang: "de",
+      segments: [
+        { segmentId: "a", text: "Eins." },
+        { segmentId: "a", text: "Zwei." },
+      ],
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("rejects unknown request fields", () => {
     const result = checkRequestSchema.safeParse({
       schema: "language-tools/check-request@1",

@@ -45,7 +45,16 @@ export const checkRequestSchema = z
     segments: z.array(checkSegmentSchema).min(1),
   })
   .superRefine((value, ctx) => {
+    const seenSegmentIds = new Set<string>();
     value.segments.forEach((segment, index) => {
+      if (seenSegmentIds.has(segment.segmentId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["segments", index, "segmentId"],
+          message: "segmentId must be unique within a document",
+        });
+      }
+      seenSegmentIds.add(segment.segmentId);
       if (!segment.lang && !value.lang) {
         ctx.addIssue({
           code: "custom",
@@ -278,8 +287,26 @@ export const inputBundleSchema = z
       }
       seen.add(entry.fingerprint);
     });
+    const seenDocumentIds = new Set<string>();
     value.corpus.documents.forEach((document, documentIndex) => {
+      if (seenDocumentIds.has(document.documentId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["corpus", "documents", documentIndex, "documentId"],
+          message: "documentId must be unique within an input bundle",
+        });
+      }
+      seenDocumentIds.add(document.documentId);
+      const seenSegmentIds = new Set<string>();
       document.segments.forEach((segment, segmentIndex) => {
+        if (seenSegmentIds.has(segment.segmentId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["corpus", "documents", documentIndex, "segments", segmentIndex, "segmentId"],
+            message: "segmentId must be unique within a document",
+          });
+        }
+        seenSegmentIds.add(segment.segmentId);
         if (!segment.lang && !document.lang) {
           ctx.addIssue({
             code: "custom",
