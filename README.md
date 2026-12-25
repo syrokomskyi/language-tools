@@ -20,6 +20,7 @@ Implemented in the current isolated-dev slice:
 - `GET /v1/capabilities`;
 - `POST /v1/check` with bounded synchronous input;
 - `POST /v1/evaluations` and `GET /v1/evaluations/{evaluationId}` for bounded asynchronous evaluations;
+- `POST /v1/evaluation-input-artifacts` for encrypted one-shot input-artifact upload, followed by compact `inputBundleRef` evaluation creation;
 - encrypted ephemeral evaluation input artifacts, D1 lifecycle metadata, Workflow execution, and application-immutable R2 evidence artifacts;
 - editorial policy suppression, coverage policy enforcement, baseline diffing, deterministic digests, tenant-scoped finding fingerprints, and fail-closed mechanical verdicts;
 - idempotent asynchronous creation, exact consumer-scoped evaluation lookup checks, and scheduled input/evidence retention cleanup;
@@ -38,7 +39,6 @@ Implemented in the current isolated-dev slice:
 
 Not implemented yet:
 
-- artifact/reference input bundles;
 - backend-aware admission, queueing, and rate controls for concurrent full evaluations plus interactive checks;
 - semantic release diffing;
 - production Access application/service-token provisioning;
@@ -101,7 +101,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, and `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence and remaining gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, and `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence, and `docs/evidence/artifact-input-bundles-2026-12-25.md` for artifact/reference input-transport evidence and remaining gaps.
 
 Container evidence build:
 
@@ -136,10 +136,11 @@ node scripts/run-evaluation-measurement.mjs \
   --base-url https://dev.language.warpgogol.com \
   --input artifacts/measurements/evaluation-create.json \
   --output artifacts/measurements/evaluation-measurement-summary.json \
+  --transport artifact \
   --timeout-minutes 240
 ```
 
-Use a distinct measurement tenant namespace when a cold-cache measurement must not reuse cache artifacts populated by earlier samples. For the warm-cache measurement, repeat the same corpus/policy/baseline/input bundle against that same tenant but generate a distinct idempotency key; reusing the cold key would intentionally replay the already-created evaluation instead of measuring a second execution. The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. It does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
+Use a distinct measurement tenant namespace when a cold-cache measurement must not reuse cache artifacts populated by earlier samples. For the warm-cache measurement, repeat the same corpus/policy/baseline/input bundle against that same tenant but generate a distinct idempotency key; reusing the cold key would intentionally replay the already-created evaluation instead of measuring a second execution. The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. `--transport inline` retains the compatibility path in which the typed bundle is embedded in `POST /v1/evaluations`; `--transport artifact` first posts the bundle to `POST /v1/evaluation-input-artifacts` and then creates the evaluation with only the returned artifact id and canonical bundle digest. Input artifacts are encrypted, expire after one day, and are single-use: workflow preparation consumes and deletes the sealed object. Repeating the same evaluation creation with the same idempotency key still returns the original evaluation, but deliberately reusing a consumed artifact reference for a new evaluation fails closed. The runner does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
 

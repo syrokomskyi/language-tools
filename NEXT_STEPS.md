@@ -1,6 +1,6 @@
 # Next steps
 
-The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`; cache/chunked execution evidence is in `docs/evidence/evaluation-cache-2026-12-25.md`; representative full-corpus cold/warm measurement evidence is in `docs/evidence/representative-corpus-measurement-2026-12-25.md`.
+The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`; cache/chunked execution evidence is in `docs/evidence/evaluation-cache-2026-12-25.md`; representative full-corpus cold/warm measurement evidence is in `docs/evidence/representative-corpus-measurement-2026-12-25.md`; artifact/reference input-transport evidence is in `docs/evidence/artifact-input-bundles-2026-12-25.md`.
 
 Phase 1 isolated-dev status:
 
@@ -19,6 +19,7 @@ Completed since the isolated-dev platform kernel:
 - cold full-corpus evaluation succeeded in 56m 32s server time with 3,163 findings, exactly modeled cache counters (`20,189 hits / 7,892 misses`), zero cache write/invalid/lookup failures, exact ephemeral artifact cleanup, and scale-to-zero after the run;
 - warm full-corpus evaluation succeeded in 8m 5.665s server time with all 28,081 analyzed segments served from cache, zero backend Durable Object/container usage, exact cold/warm semantic-evidence equality for the measured revision, and matching verdict/finding/coverage counts;
 - initial marginal usage arithmetic is recorded in the representative measurement evidence: approximately `$0.2369` cold versus `$0.0110` warm per similar full evaluation before allowances/taxes/rounding/shared usage, with container usage dominating cold cost and R2 operations dominating warm cost;
+- encrypted one-shot artifact/reference input bundles are implemented, typed in the public contract/client, verified end-to-end locally and in isolated dev, and measured against the representative corpus shape; synchronous chunk fan-out is no longer part of evaluation-create acceptance;
 - the retention cron emitted a non-interfering zero-delete control event during the cold run, but this is not yet deletion efficacy proof.
 
 Immediate next work:
@@ -27,11 +28,10 @@ Immediate next work:
 2. decide whether runtime D1 schema bootstrap is sufficient for the next dev iteration or replace it with explicit migration files/provisioning before broader use;
 3. design backend-aware admission/queueing/rate controls before production: one cold full evaluation already uses all four backend lanes, while the Workflow class concurrency limit is two and interactive `/v1/check` shares the same backend;
 4. decide whether chunk scheduling should become queue-aware to reduce cold fixed-pair idle time; cold utilization was 82.29%, while warm utilization was 95.53%;
-5. design artifact/reference input bundles before repeated large production use; synchronous encrypted input fan-out cost about 21.5–21.8 seconds of create acceptance for the representative corpus;
-6. decide whether cache-access optimization should raise lookup concurrency, change cache granularity/indexing, or both; warm evaluation avoids backend work but still performs about 18.2k distinct key/chunk cache reads and remains R2-operation bound;
-7. make the operational observability privacy/access/retention decision, including client IP/network metadata and failure-path plaintext audit;
-8. design the Werkstatt input-bundle adapter and baseline re-key migration path without mutating Werkstatt in this product session;
-9. use the representative measurement evidence to choose production capacity/rate/cost thresholds and only then consider a separate explicit production approval.
+5. decide whether cache-access optimization should raise lookup concurrency, change cache granularity/indexing, or both; warm evaluation avoids backend work but still performs about 18.2k distinct key/chunk cache reads and remains R2-operation bound;
+6. make the operational observability privacy/access/retention decision, including client IP/network metadata and failure-path plaintext audit;
+7. design the Werkstatt input-bundle adapter and baseline re-key migration path without mutating Werkstatt in this product session;
+8. use the representative measurement evidence to choose production capacity/rate/cost thresholds and only then consider a separate explicit production approval.
 
 Do not follow the original generic Forge bootstrap instructions in this repository; the product is already governed as a managed product from the Warpgogol business control plane.
 
