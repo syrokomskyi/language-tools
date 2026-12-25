@@ -3,6 +3,7 @@ import {
   cleanupEvaluationRetention,
   evaluationEphemeralInputObjectDeletable,
   evaluationInputArtifactObjectDeletable,
+  evaluationRetentionPolicy,
   INPUT_ARTIFACT_RETENTION_MS,
   RESULT_ARTIFACT_RETENTION_MS,
   CACHE_ARTIFACT_RETENTION_MS,
@@ -97,6 +98,64 @@ function retentionFixture(retentionRows: RetentionRow[] = []) {
 
   return { now, env, deletedKeys, sql, params };
 }
+
+describe("evaluationRetentionPolicy", () => {
+  it("uses the contract defaults when dev verification overrides are absent or empty", () => {
+    expect(evaluationRetentionPolicy({})).toEqual({
+      inputArtifactMs: INPUT_ARTIFACT_RETENTION_MS,
+      resultArtifactMs: RESULT_ARTIFACT_RETENTION_MS,
+      cacheArtifactMs: CACHE_ARTIFACT_RETENTION_MS,
+    });
+    expect(
+      evaluationRetentionPolicy({
+        LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: "",
+        LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: "",
+        LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: "",
+      }),
+    ).toEqual({
+      inputArtifactMs: INPUT_ARTIFACT_RETENTION_MS,
+      resultArtifactMs: RESULT_ARTIFACT_RETENTION_MS,
+      cacheArtifactMs: CACHE_ARTIFACT_RETENTION_MS,
+    });
+  });
+
+  it("accepts positive shorten-only millisecond overrides", () => {
+    expect(
+      evaluationRetentionPolicy({
+        LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: "120000",
+        LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: "600000",
+        LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: "600000",
+      }),
+    ).toEqual({
+      inputArtifactMs: 120_000,
+      resultArtifactMs: 600_000,
+      cacheArtifactMs: 600_000,
+    });
+  });
+
+  it("fails closed for malformed, non-positive, or retention-extending overrides", () => {
+    for (const value of ["0", "-1", "1.5", "not-a-number"]) {
+      expect(() =>
+        evaluationRetentionPolicy({ LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: value }),
+      ).toThrow(/positive integer/);
+    }
+    expect(() =>
+      evaluationRetentionPolicy({
+        LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: String(INPUT_ARTIFACT_RETENTION_MS + 1),
+      }),
+    ).toThrow(/only shorten/);
+    expect(() =>
+      evaluationRetentionPolicy({
+        LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: String(RESULT_ARTIFACT_RETENTION_MS + 1),
+      }),
+    ).toThrow(/only shorten/);
+    expect(() =>
+      evaluationRetentionPolicy({
+        LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: String(CACHE_ARTIFACT_RETENTION_MS + 1),
+      }),
+    ).toThrow(/only shorten/);
+  });
+});
 
 describe("cleanupEvaluationRetention", () => {
   it("deletes expired ephemeral inputs, chunk intermediates, durable evidence, cache artifacts, and metadata without touching fresh objects", async () => {

@@ -9,6 +9,10 @@ export default defineConfig(({ mode }) => {
     !production && process.env.LANGUAGE_TOOLS_LOCAL_ACCESS_SIMULATION === "1";
   const workerName = production ? "language-tools" : "language-tools-dev";
   const hostname = production ? "language.warpgogol.com" : "dev.language.warpgogol.com";
+  const cronSchedule = production
+    ? "17 3 * * *"
+    : (process.env.LANGUAGE_TOOLS_DEV_CRON_SCHEDULE ?? "17 3 * * *");
+  const devRetentionOverride = (name: string) => (production ? "" : (process.env[name] ?? ""));
 
   const languageToolContainer = defineContainer({
     name: production ? "language-tools-languagetool" : "language-tools-languagetool-dev",
@@ -26,7 +30,7 @@ export default defineConfig(({ mode }) => {
       entrypoint,
       compatibilityDate: "2026-12-22",
       domains: [hostname],
-      triggers: [triggers.scheduled({ schedule: "17 3 * * *" })],
+      triggers: [triggers.scheduled({ schedule: cronSchedule })],
       workersDev: false,
       previewUrls: false,
       limits: {
@@ -47,6 +51,15 @@ export default defineConfig(({ mode }) => {
         ),
         LANGUAGE_TOOLS_ACCESS_POLICY_AUD: bindings.text(
           process.env.LANGUAGE_TOOLS_ACCESS_POLICY_AUD ?? "",
+        ),
+        LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS: bindings.text(
+          devRetentionOverride("LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS"),
+        ),
+        LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS: bindings.text(
+          devRetentionOverride("LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS"),
+        ),
+        LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS: bindings.text(
+          devRetentionOverride("LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS"),
         ),
       },
       observability: {

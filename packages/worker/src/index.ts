@@ -19,8 +19,8 @@ import {
   summarizeEvaluationInputBundle,
 } from "./lib/evaluation-engine.js";
 import {
-  INPUT_ARTIFACT_RETENTION_MS,
   cleanupEvaluationRetention,
+  evaluationRetentionPolicy,
 } from "./lib/evaluation-retention.js";
 import {
   deleteArtifact,
@@ -227,7 +227,9 @@ async function createEvaluationInputArtifact(options: {
   const artifactId = `inb_${crypto.randomUUID()}`;
   const nowMs = Date.now();
   const createdAt = new Date(nowMs).toISOString();
-  const expiresAt = new Date(nowMs + INPUT_ARTIFACT_RETENTION_MS).toISOString();
+  const expiresAt = new Date(
+    nowMs + evaluationRetentionPolicy(options.env).inputArtifactMs,
+  ).toISOString();
   const artifactKey = `input/artifacts/${artifactId}.encrypted.json`;
   const envelope = await encryptEvaluationInputBundle({
     bundle: options.request.inputBundle,

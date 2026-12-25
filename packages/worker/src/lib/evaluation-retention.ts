@@ -14,6 +14,54 @@ export const INPUT_ARTIFACT_RETENTION_MS = DAY_MS;
 export const RESULT_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
 export const CACHE_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
 
+export type EvaluationRetentionPolicy = {
+  inputArtifactMs: number;
+  resultArtifactMs: number;
+  cacheArtifactMs: number;
+};
+
+export function evaluationRetentionPolicy(env: {
+  LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS?: string;
+  LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS?: string;
+  LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS?: string;
+}): EvaluationRetentionPolicy {
+  return {
+    inputArtifactMs: shortenedDevRetentionMs(
+      env.LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS,
+      INPUT_ARTIFACT_RETENTION_MS,
+      "LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS",
+    ),
+    resultArtifactMs: shortenedDevRetentionMs(
+      env.LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS,
+      RESULT_ARTIFACT_RETENTION_MS,
+      "LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS",
+    ),
+    cacheArtifactMs: shortenedDevRetentionMs(
+      env.LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS,
+      CACHE_ARTIFACT_RETENTION_MS,
+      "LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS",
+    ),
+  };
+}
+
+function shortenedDevRetentionMs(
+  value: string | undefined,
+  defaultMs: number,
+  name: string,
+): number {
+  if (value === undefined || value === "") {
+    return defaultMs;
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer number of milliseconds.`);
+  }
+  if (parsed > defaultMs) {
+    throw new Error(`${name} may only shorten the default retention window in non-production.`);
+  }
+  return parsed;
+}
+
 export type EvaluationRetentionCleanupSummary = {
   staleJobsFailed: number;
   inputArtifactsDeleted: number;
@@ -30,10 +78,11 @@ export async function cleanupEvaluationRetention(
   now = new Date(),
   ctx?: ExecutionContext,
 ): Promise<EvaluationRetentionCleanupSummary> {
+  const retention = evaluationRetentionPolicy(env);
   const nowMs = now.getTime();
-  const inputCutoffMs = nowMs - INPUT_ARTIFACT_RETENTION_MS;
-  const resultCutoffMs = nowMs - RESULT_ARTIFACT_RETENTION_MS;
-  const cacheCutoffMs = nowMs - CACHE_ARTIFACT_RETENTION_MS;
+  const inputCutoffMs = nowMs - retention.inputArtifactMs;
+  const resultCutoffMs = nowMs - retention.resultArtifactMs;
+  const cacheCutoffMs = nowMs - retention.cacheArtifactMs;
   const metadataCutoffIso = new Date(resultCutoffMs).toISOString();
 
   const staleJobsFailed = await failStaleActiveJobs(

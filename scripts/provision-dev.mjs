@@ -177,6 +177,10 @@ function desiredPlan() {
       environmentInputs: [
         "LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN=<Zero Trust auth domain>",
         "LANGUAGE_TOOLS_ACCESS_POLICY_AUD=<Access application AUD>",
+        "LANGUAGE_TOOLS_DEV_CRON_SCHEDULE=<optional isolated-dev verification cron override>",
+        "LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
+        "LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
+        "LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
       ],
       secrets: [
         "LANGUAGE_TOOLS_INPUT_KEK=v1.<random 32-byte base64 key; local artifact only>",
