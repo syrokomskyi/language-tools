@@ -4,6 +4,7 @@ import {
   LANGUAGETOOL_SERVER_VERSION,
   LANGUAGETOOL_UPSTREAM_COMMIT,
 } from "@warpgogol/language-tools";
+import { injectedBackendFailureCode } from "./lib/dev-failure-injection.js";
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_CONCURRENT_BACKEND_REQUESTS = BACKEND_ADMISSION_LIMITS.maxConcurrentRequests;
@@ -93,6 +94,17 @@ export class LanguageToolBackend extends DurableObject<Env> {
   }
 
   async proxyLanguageToolCheck(body: string): Promise<LanguageToolProxyResult> {
+    const injectedFailure = injectedBackendFailureCode({
+      control: this.env.LANGUAGE_TOOLS_DEV_FAILURE_INJECTION,
+      body,
+    });
+    if (injectedFailure) {
+      return {
+        ok: false,
+        code: injectedFailure,
+      };
+    }
+
     if (this.activeRequests >= MAX_CONCURRENT_BACKEND_REQUESTS) {
       return {
         ok: false,

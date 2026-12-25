@@ -181,6 +181,7 @@ function desiredPlan() {
         "LANGUAGE_TOOLS_DEV_INPUT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
         "LANGUAGE_TOOLS_DEV_RESULT_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
         "LANGUAGE_TOOLS_DEV_CACHE_ARTIFACT_RETENTION_MS=<optional shorten-only verification override>",
+        "LANGUAGE_TOOLS_DEV_FAILURE_INJECTION=ltfi-v1 <optional temporary isolated-dev fault-injection activation>",
       ],
       secrets: [
         "LANGUAGE_TOOLS_INPUT_KEK=v1.<random 32-byte base64 key; local artifact only>",
