@@ -107,9 +107,9 @@ const summary = {
       cacheHits: step.cacheHits,
       cacheMisses: step.cacheMisses,
       distinctKeys: inputChunk?.distinctKeys,
-      idealFirstMisses: inputChunk?.firstUniqueKeys,
-      idealFirstChars: inputChunk?.firstUniqueChars,
-      missOverhead:
+      inputOrderFirstMisses: inputChunk?.firstUniqueKeys,
+      inputOrderFirstChars: inputChunk?.firstUniqueChars,
+      missDeltaFromInputOrderFirstUse:
         inputChunk?.firstUniqueKeys === undefined || step.cacheMisses === undefined
           ? undefined
           : step.cacheMisses - inputChunk.firstUniqueKeys,
@@ -526,6 +526,8 @@ function analyzeInputModel(path) {
     distinctAnalyzedKeyChunkLookups: distinctLookupsByChunk.reduce((sum, count) => sum + count, 0),
     repeatedKeyCount: [...occurrencesByKey.values()].filter((count) => count > 1).length,
     multiChunkKeyCount: [...chunksByKey.values()].filter((entries) => entries.size > 1).length,
+    chunkStatsNote:
+      "per-chunk first-use counts are input-order diagnostics; after lane reordering only the aggregate firstUniqueKeys count is an execution-independent cold-cache lower bound",
     chunkStats: distinctLookupsByChunk.map((distinctKeys, chunkIndex) => ({
       chunkIndex,
       distinctKeys,
