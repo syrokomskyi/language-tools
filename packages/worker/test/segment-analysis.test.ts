@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CAPABILITY_REVISION } from "@warpgogol/language-tools";
 import { analyzeSegmentBatch, syncCachePolicyDigest } from "../src/lib/segment-analysis.js";
 
 const cacheKey = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -362,6 +363,12 @@ describe("segment-atomic analysis cache", () => {
     expect(packDigest).toBeDefined();
     expect(second[0].cache.artifactId).toBe(`sha256:${packDigest}`);
     expect(second[1].cache.artifactId).toBe(`sha256:${packDigest}`);
+    const packArtifact = JSON.parse(objects.get(packKey!)!.text);
+    expect(packArtifact.keyInputs).toMatchObject({
+      capabilityRevision: CAPABILITY_REVISION,
+      cacheArtifactSchema: "language-tools/chunk-analysis-cache@1",
+      cachePayloadSchema: "language-tools/chunk-analysis-cache-findings@1",
+    });
     expect(operations).toEqual([{ type: "get", key: packKey }]);
     expect(segmentObjectOperations(operations)).toEqual([]);
   });

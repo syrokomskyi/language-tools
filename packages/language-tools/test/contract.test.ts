@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CAPABILITY_REVISION,
   LanguageToolsApiError,
   LanguageToolsClient,
   checkRequestSchema,
@@ -11,6 +12,14 @@ import {
   cloudflareServiceTokenHeaders,
   type EvaluationEvidence,
 } from "../src/index.js";
+
+describe("capability revision", () => {
+  it("keeps the cache capability revision stable for analysis-compatible cache access changes", () => {
+    expect(CAPABILITY_REVISION).toBe(
+      "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2",
+    );
+  });
+});
 
 describe("checkRequestSchema", () => {
   it("accepts mixed-language segments with document language fallback", () => {
