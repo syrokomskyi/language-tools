@@ -30,9 +30,11 @@ const headers = {
     : {}),
 };
 
-const { evaluationCreateRequestSchema, evaluationInputArtifactCreateRequestSchema } = await import(
-  new URL("../packages/language-tools/dist/index.js", import.meta.url)
-);
+const {
+  checkRequestSchema,
+  evaluationCreateRequestSchema,
+  evaluationInputArtifactCreateRequestSchema,
+} = await import(new URL("../packages/language-tools/dist/index.js", import.meta.url));
 
 const inputBundle = {
   schema: "language-tools/input-bundle@1",
@@ -77,6 +79,7 @@ let inlineRejectedCreate;
 let idempotentReplay;
 let artifactEvaluationCreate;
 let initialCreates;
+let interactiveSaturation;
 
 try {
   const artifactRequest = evaluationInputArtifactCreateRequestSchema.parse({
@@ -220,6 +223,24 @@ if (terminalEvaluations.some((evaluation) => evaluation.status !== "succeeded"))
   failures.push("at least one admitted evaluation did not succeed");
 }
 
+try {
+  interactiveSaturation = await probeInteractiveSaturation();
+  record("interactive-saturation-result", interactiveSaturation.counts);
+  if (interactiveSaturation.counts.rateLimited === 0) {
+    failures.push("interactive burst did not expose typed backend saturation");
+  }
+  if (interactiveSaturation.counts.succeeded === 0) {
+    failures.push("interactive burst did not include a successful control check");
+  }
+  if (interactiveSaturation.counts.unexpected !== 0) {
+    failures.push("interactive burst returned unexpected non-saturation errors");
+  }
+} catch (error) {
+  failures.push(
+    `interactive saturation probe failed: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}
+
 const summary = {
   schema: "language-tools/evaluation-admission-probe@1",
   measuredAt: new Date().toISOString(),
@@ -279,6 +300,7 @@ const summary = {
         : undefined,
   })),
   serialization,
+  interactiveSaturation,
   outcome: failures.length === 0 ? "pass" : "fail",
   failures,
   events,
@@ -290,6 +312,57 @@ chmodSync(options.output, 0o600);
 console.log(JSON.stringify({ output: options.output, summary }, null, 2));
 if (failures.length > 0) {
   process.exit(3);
+}
+
+async function probeInteractiveSaturation() {
+  const responses = await Promise.all(
+    Array.from({ length: 8 }, async (_, checkIndex) => {
+      const request = checkRequestSchema.parse({
+        schema: "language-tools/check-request@1",
+        tenantNamespace,
+        documentId: `interactive-${runId}-${checkIndex}`,
+        lang: "de",
+        detailLevel: "minimal",
+        segments: Array.from({ length: 6 }, (_, segmentIndex) => ({
+          segmentId: `s${segmentIndex + 1}`,
+          text: `das ist satz ${segmentIndex + 1} der interaktiven probe ${runId} nummer ${checkIndex}.`,
+        })),
+      });
+      const response = await postJson("/v1/check", request);
+      return {
+        checkIndex,
+        status: response.status,
+        code: response.body?.error?.code,
+        retryable: response.body?.error?.retryable,
+        details: response.body?.error?.details,
+        resultCount: Array.isArray(response.body?.results)
+          ? response.body.results.length
+          : undefined,
+      };
+    }),
+  );
+  const counts = {
+    requests: responses.length,
+    succeeded: responses.filter((response) => response.status === 200).length,
+    rateLimited: responses.filter(
+      (response) => response.status === 429 && response.code === "rate_limited",
+    ).length,
+    unexpected: responses.filter(
+      (response) =>
+        response.status !== 200 && !(response.status === 429 && response.code === "rate_limited"),
+    ).length,
+  };
+  return {
+    counts,
+    responses: responses.map((response) => ({
+      checkIndex: response.checkIndex,
+      status: response.status,
+      code: response.code,
+      retryable: response.retryable,
+      details: response.details,
+      resultCount: response.resultCount,
+    })),
+  };
 }
 
 function createInlineRequest(label) {
