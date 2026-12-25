@@ -52,9 +52,13 @@ export default {
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      cleanupEvaluationRetention(env).catch(() => {
-        console.error("Evaluation retention cleanup failed");
-      }),
+      cleanupEvaluationRetention(env)
+        .then((summary) => {
+          console.log("Evaluation retention cleanup completed", summary);
+        })
+        .catch(() => {
+          console.error("Evaluation retention cleanup failed");
+        }),
     );
   },
 } satisfies ExportedHandler<Env>;
