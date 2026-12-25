@@ -104,6 +104,8 @@ type ChunkCacheDescriptor = {
     capabilityRevision: string;
     profile: "proofread";
     policyDigest: string;
+    cacheArtifactSchema: typeof CHUNK_CACHE_ARTIFACT_SCHEMA;
+    cachePayloadSchema: typeof CHUNK_CACHE_PAYLOAD_SCHEMA;
     chunkSchema: string;
     chunkContentForm: typeof CHUNK_CACHE_CONTENT_FORM;
     chunkContentDigest: string;
@@ -180,6 +182,8 @@ const chunkCacheArtifactSchema = z.strictObject({
     capabilityRevision: z.string().min(1),
     profile: z.literal("proofread"),
     policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    cacheArtifactSchema: z.literal(CHUNK_CACHE_ARTIFACT_SCHEMA),
+    cachePayloadSchema: z.literal(CHUNK_CACHE_PAYLOAD_SCHEMA),
     chunkSchema: z.string().min(1).max(256),
     chunkContentForm: z.literal(CHUNK_CACHE_CONTENT_FORM),
     chunkContentDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -689,6 +693,8 @@ async function describeChunkCacheKey(options: {
     capabilityRevision: CAPABILITY_REVISION,
     profile: "proofread",
     policyDigest: options.policyDigest,
+    cacheArtifactSchema: CHUNK_CACHE_ARTIFACT_SCHEMA,
+    cachePayloadSchema: CHUNK_CACHE_PAYLOAD_SCHEMA,
     chunkSchema: options.input.chunkSchema,
     chunkContentForm: CHUNK_CACHE_CONTENT_FORM,
     chunkContentDigest,

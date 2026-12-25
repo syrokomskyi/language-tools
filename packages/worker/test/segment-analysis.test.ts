@@ -467,7 +467,9 @@ describe("segment-atomic analysis cache", () => {
     const originalText = objects.get(packKey!)!.text;
     const artifact = JSON.parse(originalText);
     artifact.analysis.encryptedFindings.ciphertext =
-      artifact.analysis.encryptedFindings.ciphertext.replace(/.$/, "A");
+      artifact.analysis.encryptedFindings.ciphertext.replace(/.$/, (last: string) =>
+        last === "A" ? "B" : "A",
+      );
     objects.set(packKey!, { text: JSON.stringify(artifact) });
 
     operations.length = 0;
