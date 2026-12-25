@@ -15,7 +15,7 @@ if (forwardedArgs.length > 0) {
   cfArgs.push("--", ...forwardedArgs);
 }
 
-ensureLocalInputKek();
+ensureLocalWorkerSecrets();
 
 const child = spawn(pnpm, cfArgs, {
   cwd: root,
@@ -26,7 +26,7 @@ const child = spawn(pnpm, cfArgs, {
   stdio: "inherit",
 });
 
-function validInputKek(value) {
+function validVersionedKey(value) {
   if (!value?.startsWith("v1.")) {
     return false;
   }
@@ -37,40 +37,53 @@ function validInputKek(value) {
   }
 }
 
-function ensureLocalInputKek() {
+function secretLine(existing, name) {
+  return existing.match(new RegExp(`^${name}=(\S+)\s*$`, "m"));
+}
+
+function ensureLocalWorkerSecrets() {
   const devVarsPath = join(workerDir, ".dev.vars");
   const fileExists = existsSync(devVarsPath);
   const existing = fileExists ? readFileSync(devVarsPath, "utf8") : "";
-  const match = existing.match(/^LANGUAGE_TOOLS_INPUT_KEK=(\S+)\s*$/m);
-  if (match && validInputKek(match[1])) {
-    return;
+  const names = ["LANGUAGE_TOOLS_INPUT_KEK", "LANGUAGE_TOOLS_CACHE_KEY"];
+  const values = new Map();
+  const malformed = [];
+  for (const name of names) {
+    const match = secretLine(existing, name);
+    if (match && validVersionedKey(match[1])) {
+      values.set(name, match[1]);
+    } else if (match) {
+      malformed.push(name);
+    } else if (validVersionedKey(process.env[name])) {
+      values.set(name, process.env[name]);
+    } else {
+      values.set(name, `v1.${randomBytes(32).toString("base64")}`);
+    }
   }
-  if (match) {
+  if (malformed.length > 0) {
     throw new Error(
-      `${devVarsPath} contains malformed LANGUAGE_TOOLS_INPUT_KEK; fix or remove it deliberately instead of rotating encrypted local input state silently`,
+      `${devVarsPath} contains malformed ${malformed.join(", ")}; fix or remove it deliberately instead of rotating protected local state silently`,
     );
   }
-
-  const envValue = process.env.LANGUAGE_TOOLS_INPUT_KEK;
-  if (!fileExists && validInputKek(envValue)) {
+  const missing = names.filter((name) => !secretLine(existing, name));
+  if (missing.length === 0) {
     return;
   }
 
-  const value = validInputKek(envValue) ? envValue : `v1.${randomBytes(32).toString("base64")}`;
-  const line = `LANGUAGE_TOOLS_INPUT_KEK=${value}\n`;
+  const lines = missing.map((name) => `${name}=${values.get(name)}\n`).join("");
   if (fileExists) {
     appendFileSync(
       devVarsPath,
-      `${existing.endsWith("\n") || existing.length === 0 ? "" : "\n"}${line}`,
+      `${existing.endsWith("\n") || existing.length === 0 ? "" : "\n"}${lines}`,
       { mode: 0o600 },
     );
   } else {
-    writeFileSync(devVarsPath, `# Local-only Worker secrets. Never commit this file.\n${line}`, {
+    writeFileSync(devVarsPath, `# Local-only Worker secrets. Never commit this file.\n${lines}`, {
       mode: 0o600,
     });
   }
   chmodSync(devVarsPath, 0o600);
-  console.error("[dev] generated local-only LANGUAGE_TOOLS_INPUT_KEK in packages/worker/.dev.vars");
+  console.error(`[dev] generated local-only ${missing.join(", ")} in packages/worker/.dev.vars`);
 }
 
 const mitigatedContainers = new Set();

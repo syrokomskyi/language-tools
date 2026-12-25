@@ -38,6 +38,7 @@ export default defineConfig(({ mode }) => {
           name: `${workerName}-artifacts`,
         }),
         LANGUAGE_TOOLS_INPUT_KEK: bindings.secret(),
+        LANGUAGE_TOOLS_CACHE_KEY: bindings.secret(),
         LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN: bindings.text(
           process.env.LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN ?? "",
         ),

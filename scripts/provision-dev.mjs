@@ -178,7 +178,10 @@ function desiredPlan() {
         "LANGUAGE_TOOLS_ACCESS_TEAM_DOMAIN=<Zero Trust auth domain>",
         "LANGUAGE_TOOLS_ACCESS_POLICY_AUD=<Access application AUD>",
       ],
-      secrets: ["LANGUAGE_TOOLS_INPUT_KEK=v1.<random 32-byte base64 key; local artifact only>"],
+      secrets: [
+        "LANGUAGE_TOOLS_INPUT_KEK=v1.<random 32-byte base64 key; local artifact only>",
+        "LANGUAGE_TOOLS_CACHE_KEY=v1.<random 32-byte base64 key; local artifact only>",
+      ],
     },
     safety: {
       defaultMode: "dry-run",
@@ -591,31 +594,70 @@ function deployDevWorker({ teamDomain, aud, workerSecretsOutcome }) {
   };
 }
 
+function validVersionedSecret(value) {
+  if (!value?.startsWith("v1.")) {
+    return false;
+  }
+  try {
+    return Buffer.from(value.slice(3), "base64").length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function secretLine(existing, name) {
+  return existing?.match(new RegExp(`^${name}=(\S+)\s*$`, "m"));
+}
+
 async function ensureWorkerSecrets() {
   const existing = await readFile(workerSecretsPath, "utf8").catch(() => undefined);
-  const match = existing?.match(/^LANGUAGE_TOOLS_INPUT_KEK=(v1\.[A-Za-z0-9+/=]{40,})$/m);
-  if (match) {
+  const names = ["LANGUAGE_TOOLS_INPUT_KEK", "LANGUAGE_TOOLS_CACHE_KEY"];
+  const values = new Map();
+  const malformed = [];
+  for (const name of names) {
+    const match = secretLine(existing, name);
+    if (match && validVersionedSecret(match[1])) {
+      values.set(name, match[1]);
+    } else if (match) {
+      malformed.push(name);
+    } else {
+      values.set(name, `v1.${randomBytes(32).toString("base64")}`);
+    }
+  }
+  if (malformed.length > 0) {
+    throw new Error(
+      `${workerSecretsPath} contains malformed ${malformed.join(", ")}; fix or remove it deliberately instead of rotating protected dev state silently`,
+    );
+  }
+
+  const missing = names.filter((name) => !secretLine(existing, name));
+  if (missing.length === 0) {
     return {
       status: "reused",
-      change: "reused-existing-local-input-kek-artifact",
+      change: "reused-existing-local-worker-secret-artifact",
       path: workerSecretsPath,
       keyVersion: "v1",
+      cacheKeyVersion: "v1",
     };
   }
 
   const content = [
     "# Worker runtime secrets for isolated development. Never commit or copy into source files.",
-    `LANGUAGE_TOOLS_INPUT_KEK=v1.${randomBytes(32).toString("base64")}`,
+    `LANGUAGE_TOOLS_INPUT_KEK=${values.get("LANGUAGE_TOOLS_INPUT_KEK")}`,
+    `LANGUAGE_TOOLS_CACHE_KEY=${values.get("LANGUAGE_TOOLS_CACHE_KEY")}`,
     "",
   ].join("\n");
   await mkdir(provisioningDir, { recursive: true });
   await writeFile(workerSecretsPath, content, { mode: 0o600 });
   await chmod(workerSecretsPath, 0o600);
   return {
-    status: "generated",
-    change: "generated-new-local-input-kek-artifact",
+    status: existing ? "updated" : "generated",
+    change: existing
+      ? `added-missing-${missing.join("-and-")}-to-local-worker-secret-artifact`
+      : "generated-new-local-worker-secret-artifact",
     path: workerSecretsPath,
     keyVersion: "v1",
+    cacheKeyVersion: "v1",
   };
 }
 
@@ -625,6 +667,13 @@ function publicWorkerSecretsFacts(outcome) {
       status: outcome.status,
       path: outcome.path,
       keyVersion: outcome.keyVersion,
+      mode: "0600",
+      deploymentUpload: "cf deploy --secrets-file",
+    },
+    cacheKey: {
+      status: outcome.status,
+      path: outcome.path,
+      keyVersion: outcome.cacheKeyVersion,
       mode: "0600",
       deploymentUpload: "cf deploy --secrets-file",
     },
