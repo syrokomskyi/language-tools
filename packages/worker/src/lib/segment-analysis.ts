@@ -167,14 +167,7 @@ const cacheArtifactSchema = z.strictObject({
 
 const chunkCachePayloadSchema = z.strictObject({
   schema: z.literal(CHUNK_CACHE_PAYLOAD_SCHEMA),
-  entries: z
-    .array(
-      z.strictObject({
-        cacheKeyDigest: z.string().regex(/^[a-f0-9]{64}$/),
-        findings: z.array(cachedFindingSchema),
-      }),
-    )
-    .max(128),
+  entries: z.array(z.array(cachedFindingSchema)).max(128),
 });
 
 const chunkCacheArtifactSchema = z.strictObject({
@@ -759,19 +752,25 @@ async function readValidChunkCacheArtifact(options: {
   }
 
   const entries = new Map<string, CanonicalFinding[]>();
-  for (const entry of payload.data.entries) {
-    const segmentText = options.segmentTextByDigest.get(entry.cacheKeyDigest);
-    if (segmentText === undefined || entries.has(entry.cacheKeyDigest)) {
+  const orderedCacheKeyDigests = [...options.segmentTextByDigest.keys()].sort((left, right) =>
+    left.localeCompare(right),
+  );
+  for (const [index, cachedFindings] of payload.data.entries.entries()) {
+    const cacheKeyDigest = orderedCacheKeyDigests[index];
+    const segmentText = cacheKeyDigest
+      ? options.segmentTextByDigest.get(cacheKeyDigest)
+      : undefined;
+    if (cacheKeyDigest === undefined || segmentText === undefined) {
       return { status: "invalid" };
     }
     const findings = await hydrateCachedFindings({
-      findings: entry.findings,
+      findings: cachedFindings,
       segmentText,
     });
     if (!findings) {
       return { status: "invalid" };
     }
-    entries.set(entry.cacheKeyDigest, findings);
+    entries.set(cacheKeyDigest, findings);
   }
   if (entries.size !== options.segmentTextByDigest.size) {
     return { status: "invalid" };
@@ -792,10 +791,7 @@ async function writeChunkCacheArtifact(options: {
         schema: CHUNK_CACHE_PAYLOAD_SCHEMA,
         entries: [...options.entries.entries()]
           .sort(([left], [right]) => left.localeCompare(right))
-          .map(([cacheKeyDigest, findings]) => ({
-            cacheKeyDigest,
-            findings: findings.map(stripCanonicalFindingForCache),
-          })),
+          .map(([, findings]) => findings.map(stripCanonicalFindingForCache)),
       }),
       dekBytes: options.encryptionKeyBytes,
       aad: chunkCacheArtifactAad(options.descriptor),
