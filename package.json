@@ -21,7 +21,8 @@
     "deploy:dry-run": "pnpm --dir packages/worker exec cf deploy --dry-run",
     "image:build": "node scripts/container-build.mjs",
     "measure": "pnpm --filter @warpgogol/language-tools-measure start",
-    "provision:dev": "node scripts/provision-dev.mjs"
+    "provision:dev": "node scripts/provision-dev.mjs",
+    "probe:retention-efficacy": "node scripts/probe-retention-efficacy.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.3",
