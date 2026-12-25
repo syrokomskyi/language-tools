@@ -12,7 +12,7 @@ const CHUNK_MAX_CHARS = 64_000;
 const options = parseArgs(process.argv.slice(2));
 if (!options.evaluationId || !options.output) {
   console.error(
-    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>]",
+    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>] [--artifact-bucket-name <name>]",
   );
   process.exit(2);
 }
@@ -69,6 +69,9 @@ const baseline = options.baselineAnalysis
 const container = options.containerApplicationId
   ? analyzeContainerInstances(options.containerApplicationId, execution)
   : undefined;
+const artifactLifecycle = options.artifactBucketName
+  ? analyzeArtifactLifecycle(options.artifactBucketName, options.evaluationId)
+  : undefined;
 
 const summary = {
   schema: "language-tools/evaluation-chunk-scheduling-analysis@1",
@@ -92,6 +95,7 @@ const summary = {
   scheduling,
   baseline,
   container,
+  artifactLifecycle,
   rows: analyzeSteps.map((step) => ({
     chunkIndex: step.chunkIndex,
     start: step.start,
@@ -335,6 +339,58 @@ function analyzeContainerInstances(applicationId, execution) {
         : undefined,
     note: "Instance stateUpdatedAt is the control-plane lifecycle timestamp. For a stopped instance it is used as the approximate scale-to-zero time; this is not minute-granular billing telemetry.",
     instances: rows,
+  };
+}
+
+function analyzeArtifactLifecycle(bucketName, evaluationId) {
+  const list = (prefix) => {
+    const data = JSON.parse(
+      cfRaw([
+        "r2",
+        "objects",
+        "list",
+        "--bucket-name",
+        bucketName,
+        "--prefix",
+        prefix,
+        "--per-page",
+        "1000",
+      ]),
+    );
+    const rows = Array.isArray(data) ? data : (data.objects ?? data.result ?? []);
+    return rows.map((object) => ({
+      key: object.key,
+      size: object.size,
+      uploaded: object.uploaded,
+    }));
+  };
+  const inputObjects = list(`input/evaluations/${evaluationId}/`);
+  const chunkResultObjects = list(`results/evaluations/${evaluationId}/chunks/`);
+  const finalEvidenceKey = `results/evaluations/${evaluationId}.json`;
+  const finalEvidenceObjects = list(finalEvidenceKey).filter(
+    (object) => object.key === finalEvidenceKey,
+  );
+  const summarize = (objects) => ({
+    objectCount: objects.length,
+    bytes: objects.reduce((sum, object) => sum + (object.size ?? 0), 0),
+    keys: objects.slice(0, 8).map((object) => object.key),
+  });
+  return {
+    bucketName,
+    capturedAt: new Date().toISOString(),
+    ephemeralInputObjects: summarize(inputObjects),
+    ephemeralChunkResultObjects: summarize(chunkResultObjects),
+    finalEvidence: {
+      key: finalEvidenceKey,
+      exists: finalEvidenceObjects.length === 1,
+      objectCount: finalEvidenceObjects.length,
+      bytes: finalEvidenceObjects[0]?.size,
+      uploaded: finalEvidenceObjects[0]?.uploaded,
+    },
+    interpretation:
+      inputObjects.length === 0 && chunkResultObjects.length === 0
+        ? "ephemeral evaluation input and chunk-result objects are absent after workflow completion"
+        : "ephemeral evaluation objects remain; inspect retention/failure lifecycle before treating cleanup as proven",
   };
 }
 
