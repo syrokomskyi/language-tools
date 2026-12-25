@@ -12,7 +12,7 @@ const CHUNK_MAX_CHARS = 64_000;
 const options = parseArgs(process.argv.slice(2));
 if (!options.evaluationId || !options.output) {
   console.error(
-    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>] [--artifact-bucket-name <name>]",
+    "Usage: node scripts/analyze-evaluation-workflow.mjs --evaluation-id <id> --output <analysis.json> [--workflow-name <name>] [--workflow-json <instance.json>] [--input <create-request.json>] [--baseline-analysis <analysis.json>] [--container-application-id <id>] [--artifact-bucket-name <name>] [--cache-prefix <r2-prefix>]",
   );
   process.exit(2);
 }
@@ -70,7 +70,7 @@ const container = options.containerApplicationId
   ? analyzeContainerInstances(options.containerApplicationId, execution)
   : undefined;
 const artifactLifecycle = options.artifactBucketName
-  ? analyzeArtifactLifecycle(options.artifactBucketName, options.evaluationId)
+  ? analyzeArtifactLifecycle(options.artifactBucketName, options.evaluationId, options.cachePrefix)
   : undefined;
 
 const summary = {
@@ -353,10 +353,12 @@ function analyzeContainerInstances(applicationId, execution) {
   };
 }
 
-function analyzeArtifactLifecycle(bucketName, evaluationId) {
+function analyzeArtifactLifecycle(bucketName, evaluationId, cachePrefix) {
   const list = (prefix) => {
-    const data = JSON.parse(
-      cfRaw([
+    const allRows = [];
+    let startAfter;
+    for (let page = 0; page < 100; page += 1) {
+      const args = [
         "r2",
         "objects",
         "list",
@@ -366,10 +368,22 @@ function analyzeArtifactLifecycle(bucketName, evaluationId) {
         prefix,
         "--per-page",
         "1000",
-      ]),
-    );
-    const rows = Array.isArray(data) ? data : (data.objects ?? data.result ?? []);
-    return rows.map((object) => ({
+      ];
+      if (startAfter) {
+        args.push("--start-after", startAfter);
+      }
+      const data = JSON.parse(cfRaw(args));
+      const rows = Array.isArray(data) ? data : (data.objects ?? data.result ?? []);
+      allRows.push(...rows);
+      if (rows.length < 1000) {
+        break;
+      }
+      startAfter = rows[rows.length - 1]?.key;
+      if (!startAfter) {
+        throw new Error(`R2 list page for ${prefix} contains 1000 rows but no final key`);
+      }
+    }
+    return allRows.map((object) => ({
       key: object.key,
       size: object.size,
       uploaded: object.uploaded,
@@ -381,6 +395,7 @@ function analyzeArtifactLifecycle(bucketName, evaluationId) {
   const finalEvidenceObjects = list(finalEvidenceKey).filter(
     (object) => object.key === finalEvidenceKey,
   );
+  const cacheObjects = cachePrefix ? list(cachePrefix) : [];
   const summarize = (objects) => ({
     objectCount: objects.length,
     bytes: objects.reduce((sum, object) => sum + (object.size ?? 0), 0),
@@ -398,6 +413,12 @@ function analyzeArtifactLifecycle(bucketName, evaluationId) {
       bytes: finalEvidenceObjects[0]?.size,
       uploaded: finalEvidenceObjects[0]?.uploaded,
     },
+    cacheArtifacts: cachePrefix
+      ? {
+          prefix: cachePrefix,
+          ...summarize(cacheObjects),
+        }
+      : undefined,
     interpretation:
       inputObjects.length === 0 && chunkResultObjects.length === 0
         ? "ephemeral evaluation input and chunk-result objects are absent after workflow completion"
