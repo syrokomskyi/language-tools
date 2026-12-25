@@ -3,6 +3,7 @@ import {
   CAPABILITY_REVISION,
   CONTRACT_VERSION,
   LANGUAGETOOL_SERVER_VERSION,
+  PRODUCTION_CONTROL_LIMITS,
   SYNC_CHECK_LIMITS,
   type CheckRequest,
   type Finding,
@@ -933,6 +934,21 @@ async function callLanguageTool(options: {
 
       let retrySaturation = false;
       try {
+        if (!proxied.ok && proxied.code === "backend_circuit_open") {
+          throw serviceError(
+            429,
+            "circuit_open",
+            "Language backend circuit breaker is currently open after repeated backend failures.",
+            true,
+            {
+              backend: "languagetool",
+              limit: "backendCircuitFailureThreshold",
+              max: PRODUCTION_CONTROL_LIMITS.backendCircuitFailureThreshold,
+              cooldownMs: PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs,
+            },
+          );
+        }
+
         if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
           retrySaturation =
             options.saturationBehavior === "retry" && attempt < BACKEND_SATURATION_RETRY_ATTEMPTS;

@@ -1,14 +1,24 @@
-import { EVALUATION_ADMISSION_LIMITS, type EvaluationStatus } from "@warpgogol/language-tools";
+import {
+  EVALUATION_ADMISSION_LIMITS,
+  PRODUCTION_CONTROL_LIMITS,
+  type EvaluationStatus,
+} from "@warpgogol/language-tools";
 
 export type InsertEvaluationJobResult =
   | { inserted: true }
   | {
       inserted: false;
-      scope: "tenant" | "global";
-      limit: "maxInflightEvaluationsPerTenant" | "maxInflightEvaluationsGlobal";
+      scope: "tenant" | "global" | "tenant-hour" | "tenant-day";
+      limit:
+        | "maxInflightEvaluationsPerTenant"
+        | "maxInflightEvaluationsGlobal"
+        | "maxEvaluationsPerTenantPerHour"
+        | "maxEvaluationsPerTenantPerDay";
       max: number;
       tenantInflight: number;
       globalInflight: number;
+      tenantEvaluationsLastHour: number;
+      tenantEvaluationsLastDay: number;
     };
 
 export type StaleActiveEvaluationJob = {
@@ -173,6 +183,12 @@ export async function insertEvaluationJob(
   job: EvaluationJobRecord,
 ): Promise<InsertEvaluationJobResult> {
   await ensureEvaluationSchema(env);
+  const createdAtMs = Date.parse(job.createdAt);
+  if (!Number.isFinite(createdAtMs)) {
+    throw new Error("Evaluation createdAt must be an ISO timestamp.");
+  }
+  const hourCutoffIso = new Date(createdAtMs - 60 * 60 * 1_000).toISOString();
+  const dayCutoffIso = new Date(createdAtMs - 24 * 60 * 60 * 1_000).toISOString();
   const result = await env.EVALUATION_DB.prepare(
     `INSERT INTO evaluations (
       evaluation_id, tenant_scope, tenant_namespace, status, created_at, detail_level,
@@ -185,7 +201,13 @@ export async function insertEvaluationJob(
             WHERE tenant_scope = ? AND status IN ('queued', 'running')) < ?
       AND (SELECT COUNT(*)
              FROM evaluations
-            WHERE status IN ('queued', 'running')) < ?`,
+            WHERE status IN ('queued', 'running')) < ?
+      AND (SELECT COUNT(*)
+             FROM evaluations
+            WHERE tenant_scope = ? AND created_at >= ?) < ?
+      AND (SELECT COUNT(*)
+             FROM evaluations
+            WHERE tenant_scope = ? AND created_at >= ?) < ?`,
   )
     .bind(
       job.evaluationId,
@@ -206,24 +228,115 @@ export async function insertEvaluationJob(
       job.tenantScope,
       EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant,
       EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
+      job.tenantScope,
+      hourCutoffIso,
+      PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerHour,
+      job.tenantScope,
+      dayCutoffIso,
+      PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerDay,
     )
     .run();
   if (Number(result.meta.changes ?? 0) === 1) {
     return { inserted: true };
   }
 
-  const counts = await countInflightEvaluations(env, job.tenantScope);
-  const tenantLimited =
-    counts.tenantInflight >= EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant;
+  const counts = await countEvaluationAdmissionState(env, job.tenantScope, createdAtMs);
+  const rejection = evaluationAdmissionRejection(counts);
   return {
     inserted: false,
-    scope: tenantLimited ? "tenant" : "global",
-    limit: tenantLimited ? "maxInflightEvaluationsPerTenant" : "maxInflightEvaluationsGlobal",
-    max: tenantLimited
-      ? EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant
-      : EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
+    ...rejection,
     tenantInflight: counts.tenantInflight,
     globalInflight: counts.globalInflight,
+    tenantEvaluationsLastHour: counts.tenantEvaluationsLastHour,
+    tenantEvaluationsLastDay: counts.tenantEvaluationsLastDay,
+  };
+}
+
+export type EvaluationAdmissionCounts = {
+  tenantInflight: number;
+  globalInflight: number;
+  tenantEvaluationsLastHour: number;
+  tenantEvaluationsLastDay: number;
+};
+
+export async function countEvaluationAdmissionState(
+  env: Env,
+  tenantScope: string,
+  nowMs = Date.now(),
+): Promise<EvaluationAdmissionCounts> {
+  await ensureEvaluationSchema(env);
+  const hourCutoffIso = new Date(nowMs - 60 * 60 * 1_000).toISOString();
+  const dayCutoffIso = new Date(nowMs - 24 * 60 * 60 * 1_000).toISOString();
+  const row = await env.EVALUATION_DB.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN tenant_scope = ? AND status IN ('queued', 'running') THEN 1 ELSE 0 END), 0) AS tenant_inflight,
+       COALESCE(SUM(CASE WHEN status IN ('queued', 'running') THEN 1 ELSE 0 END), 0) AS global_inflight,
+       COALESCE(SUM(CASE WHEN tenant_scope = ? AND created_at >= ? THEN 1 ELSE 0 END), 0) AS tenant_last_hour,
+       COALESCE(SUM(CASE WHEN tenant_scope = ? AND created_at >= ? THEN 1 ELSE 0 END), 0) AS tenant_last_day
+     FROM evaluations`,
+  )
+    .bind(tenantScope, tenantScope, hourCutoffIso, tenantScope, dayCutoffIso)
+    .first<{
+      tenant_inflight: number | string;
+      global_inflight: number | string;
+      tenant_last_hour: number | string;
+      tenant_last_day: number | string;
+    }>();
+  return {
+    tenantInflight: Number(row?.tenant_inflight ?? 0),
+    globalInflight: Number(row?.global_inflight ?? 0),
+    tenantEvaluationsLastHour: Number(row?.tenant_last_hour ?? 0),
+    tenantEvaluationsLastDay: Number(row?.tenant_last_day ?? 0),
+  };
+}
+
+type EvaluationAdmissionRejection = {
+  scope: "tenant" | "global" | "tenant-hour" | "tenant-day";
+  limit:
+    | "maxInflightEvaluationsPerTenant"
+    | "maxInflightEvaluationsGlobal"
+    | "maxEvaluationsPerTenantPerHour"
+    | "maxEvaluationsPerTenantPerDay";
+  max: number;
+};
+
+function evaluationAdmissionRejection(
+  counts: EvaluationAdmissionCounts,
+): EvaluationAdmissionRejection {
+  if (counts.tenantInflight >= EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant) {
+    return {
+      scope: "tenant",
+      limit: "maxInflightEvaluationsPerTenant",
+      max: EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant,
+    };
+  }
+  if (counts.globalInflight >= EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal) {
+    return {
+      scope: "global",
+      limit: "maxInflightEvaluationsGlobal",
+      max: EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
+    };
+  }
+  if (counts.tenantEvaluationsLastDay >= PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerDay) {
+    return {
+      scope: "tenant-day",
+      limit: "maxEvaluationsPerTenantPerDay",
+      max: PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerDay,
+    };
+  }
+  if (
+    counts.tenantEvaluationsLastHour >= PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerHour
+  ) {
+    return {
+      scope: "tenant-hour",
+      limit: "maxEvaluationsPerTenantPerHour",
+      max: PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerHour,
+    };
+  }
+  return {
+    scope: "tenant-day",
+    limit: "maxEvaluationsPerTenantPerDay",
+    max: PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerDay,
   };
 }
 
@@ -231,18 +344,10 @@ export async function countInflightEvaluations(
   env: Env,
   tenantScope: string,
 ): Promise<{ tenantInflight: number; globalInflight: number }> {
-  await ensureEvaluationSchema(env);
-  const row = await env.EVALUATION_DB.prepare(
-    `SELECT COALESCE(SUM(CASE WHEN tenant_scope = ? THEN 1 ELSE 0 END), 0) AS tenant_inflight,
-            COUNT(*) AS global_inflight
-       FROM evaluations
-      WHERE status IN ('queued', 'running')`,
-  )
-    .bind(tenantScope)
-    .first<{ tenant_inflight: number | string; global_inflight: number | string }>();
+  const counts = await countEvaluationAdmissionState(env, tenantScope);
   return {
-    tenantInflight: Number(row?.tenant_inflight ?? 0),
-    globalInflight: Number(row?.global_inflight ?? 0),
+    tenantInflight: counts.tenantInflight,
+    globalInflight: counts.globalInflight,
   };
 }
 

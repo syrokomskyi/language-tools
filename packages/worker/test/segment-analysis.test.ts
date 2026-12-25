@@ -639,6 +639,31 @@ describe("backend saturation admission", () => {
     expect(backend.calls()).toBe(1);
   });
 
+  it("surfaces an open backend circuit as typed retryable 429 without retrying", async () => {
+    const backend = contextWithBackendResults([{ ok: false, code: "backend_circuit_open" }]);
+
+    await expect(
+      analyzeSegmentBatch({
+        items: [input("s1")],
+        tenantScope: "service-token.access\u001fwarpgogol",
+        ctx: backend.ctx,
+        concurrency: 1,
+        backendSaturation: "retry",
+      }),
+    ).rejects.toMatchObject({
+      status: 429,
+      code: "circuit_open",
+      retryable: true,
+      details: {
+        backend: "languagetool",
+        limit: "backendCircuitFailureThreshold",
+        max: 3,
+        cooldownMs: 60_000,
+      },
+    });
+    expect(backend.calls()).toBe(1);
+  });
+
   it("retries transient backend saturation for evaluation analysis before surfacing typed exhaustion", async () => {
     const backend = contextWithBackendResults([
       { ok: false, code: "backend_concurrency_saturated" },

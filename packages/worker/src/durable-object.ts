@@ -3,6 +3,7 @@ import {
   BACKEND_ADMISSION_LIMITS,
   LANGUAGETOOL_SERVER_VERSION,
   LANGUAGETOOL_UPSTREAM_COMMIT,
+  PRODUCTION_CONTROL_LIMITS,
 } from "@warpgogol/language-tools";
 import { injectedBackendFailureCode } from "./lib/dev-failure-injection.js";
 
@@ -14,6 +15,8 @@ const READINESS_REQUEST_TIMEOUT_MS = 1_000;
 const BACKEND_REQUEST_TIMEOUT_MS = 150_000;
 const BACKEND_RESPONSE_MAX_BYTES = 1_048_576;
 const CONTAINER_PORT = 8010;
+const CIRCUIT_FAILURE_THRESHOLD = PRODUCTION_CONTROL_LIMITS.backendCircuitFailureThreshold;
+const CIRCUIT_COOLDOWN_MS = PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs;
 
 export type LanguageToolBackendStatus = {
   schema: "language-tools/backend-status@1";
@@ -22,6 +25,12 @@ export type LanguageToolBackendStatus = {
   activeRequests: number;
   maxConcurrentRequests: number;
   inactivityTimeoutMs: number;
+  circuitOpen: boolean;
+  circuitFailures: number;
+  circuitFailureThreshold: number;
+  circuitCooldownMs: number;
+  circuitOpenedAt?: string;
+  circuitRetryAt?: string;
 };
 
 export type LanguageToolBackendProbe = LanguageToolBackendStatus & {
@@ -37,12 +46,14 @@ export type LanguageToolProxyResult =
     }
   | {
       ok: false;
-      code: "backend_concurrency_saturated" | "backend_unavailable";
+      code: "backend_concurrency_saturated" | "backend_circuit_open" | "backend_unavailable";
     };
 
 export class LanguageToolBackend extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
   private activeRequests = 0;
+  private circuitFailures = 0;
+  private circuitOpenedAtMs: number | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -54,6 +65,7 @@ export class LanguageToolBackend extends DurableObject<Env> {
 
   status(): LanguageToolBackendStatus {
     const container = this.ctx.container;
+    const circuitOpen = this.circuitIsOpen();
     return {
       schema: "language-tools/backend-status@1",
       running: container?.running ?? false,
@@ -61,6 +73,18 @@ export class LanguageToolBackend extends DurableObject<Env> {
       activeRequests: this.activeRequests,
       maxConcurrentRequests: MAX_CONCURRENT_BACKEND_REQUESTS,
       inactivityTimeoutMs: INACTIVITY_TIMEOUT_MS,
+      circuitOpen,
+      circuitFailures: this.circuitFailures,
+      circuitFailureThreshold: CIRCUIT_FAILURE_THRESHOLD,
+      circuitCooldownMs: CIRCUIT_COOLDOWN_MS,
+      ...(this.circuitOpenedAtMs
+        ? { circuitOpenedAt: new Date(this.circuitOpenedAtMs).toISOString() }
+        : {}),
+      ...(circuitOpen && this.circuitOpenedAtMs
+        ? {
+            circuitRetryAt: new Date(this.circuitOpenedAtMs + CIRCUIT_COOLDOWN_MS).toISOString(),
+          }
+        : {}),
     };
   }
 
@@ -94,11 +118,19 @@ export class LanguageToolBackend extends DurableObject<Env> {
   }
 
   async proxyLanguageToolCheck(body: string): Promise<LanguageToolProxyResult> {
+    if (this.circuitIsOpen()) {
+      return {
+        ok: false,
+        code: "backend_circuit_open",
+      };
+    }
+
     const injectedFailure = injectedBackendFailureCode({
       control: this.env.LANGUAGE_TOOLS_DEV_FAILURE_INJECTION,
       body,
     });
     if (injectedFailure) {
+      this.recordBackendFailure();
       return {
         ok: false,
         code: injectedFailure,
@@ -118,14 +150,40 @@ export class LanguageToolBackend extends DurableObject<Env> {
         this.starting = undefined;
       });
       await this.starting;
-      return await this.forwardCheck(body);
+      const result = await this.forwardCheck(body);
+      if (result.ok) {
+        this.recordBackendSuccess();
+      } else {
+        this.recordBackendFailure();
+      }
+      return result;
     } catch {
+      this.recordBackendFailure();
       return {
         ok: false,
         code: "backend_unavailable",
       };
     } finally {
       this.activeRequests -= 1;
+    }
+  }
+
+  private circuitIsOpen(): boolean {
+    if (this.circuitOpenedAtMs === undefined) {
+      return false;
+    }
+    return Date.now() < this.circuitOpenedAtMs + CIRCUIT_COOLDOWN_MS;
+  }
+
+  private recordBackendSuccess(): void {
+    this.circuitFailures = 0;
+    this.circuitOpenedAtMs = undefined;
+  }
+
+  private recordBackendFailure(): void {
+    this.circuitFailures += 1;
+    if (this.circuitFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+      this.circuitOpenedAtMs = Date.now();
     }
   }
 

@@ -33,6 +33,13 @@ export const BACKEND_ADMISSION_LIMITS = Object.freeze({
   maxConcurrentRequests: 4,
 });
 
+export const PRODUCTION_CONTROL_LIMITS = Object.freeze({
+  maxEvaluationsPerTenantPerHour: 4,
+  maxEvaluationsPerTenantPerDay: 12,
+  backendCircuitFailureThreshold: 3,
+  backendCircuitCooldownMs: 60_000,
+});
+
 export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;
 export const LANGUAGE_STATUSES = [
   "verified",

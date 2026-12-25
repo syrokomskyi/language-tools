@@ -442,13 +442,19 @@ async function createEvaluation(options: {
       throw serviceError(
         429,
         "rate_limited",
-        "Evaluation admission limit is currently saturated; retry after an active evaluation completes.",
+        insertion.scope === "tenant-hour" || insertion.scope === "tenant-day"
+          ? "Evaluation frequency limit is currently saturated; retry after the rolling window resets."
+          : "Evaluation admission limit is currently saturated; retry after an active evaluation completes.",
         true,
         {
           scope: insertion.scope,
           limit: insertion.limit,
           max: insertion.max,
           inflightStatuses: ["queued", "running"],
+          tenantInflight: insertion.tenantInflight,
+          globalInflight: insertion.globalInflight,
+          tenantEvaluationsLastHour: insertion.tenantEvaluationsLastHour,
+          tenantEvaluationsLastDay: insertion.tenantEvaluationsLastDay,
         },
       );
     }
