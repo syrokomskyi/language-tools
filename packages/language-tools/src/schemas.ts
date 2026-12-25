@@ -16,6 +16,8 @@ export const tenantNamespaceSchema = z
 
 export const opaqueIdSchema = z.string().min(1).max(256);
 
+export const sha256DigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+
 export const segmentKindSchema = z
   .string()
   .min(1)
@@ -318,22 +320,76 @@ export const inputBundleSchema = z
     });
   });
 
+export const evaluationClientMetadataSchema = z.strictObject({
+  name: z.string().min(1).max(128),
+  version: z.string().min(1).max(64),
+});
+
+export const evaluationInputBundleReferenceSchema = z.strictObject({
+  artifactId: z.string().min(1).max(128),
+  bundleDigest: sha256DigestSchema,
+});
+
+export const evaluationInputArtifactCreateRequestSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/evaluation-input-artifact-create@1"),
+    tenantNamespace: tenantNamespaceSchema,
+    inputBundle: inputBundleSchema,
+    client: evaluationClientMetadataSchema.optional(),
+    idempotencyKey: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.tenantNamespace !== value.inputBundle.tenantNamespace) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["inputBundle", "tenantNamespace"],
+        message: "input bundle tenantNamespace must match the artifact request tenantNamespace",
+      });
+    }
+  });
+
+export const evaluationInputArtifactCreatedResponseSchema = z.object({
+  schema: z.literal("language-tools/evaluation-input-artifact-created@1"),
+  artifactId: z.string().min(1),
+  tenantNamespace: tenantNamespaceSchema,
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  inputBundleRef: evaluationInputBundleReferenceSchema,
+  inputDigests: z.object({
+    bundle: sha256DigestSchema,
+    corpus: sha256DigestSchema,
+    policy: sha256DigestSchema,
+    baseline: sha256DigestSchema,
+  }),
+  counts: z.object({
+    documents: z.number().int().positive(),
+    segments: z.number().int().positive(),
+    chars: z.number().int().positive(),
+  }),
+  inputBytes: z.number().int().positive(),
+});
+
 export const evaluationCreateRequestSchema = z
   .strictObject({
     schema: z.literal("language-tools/evaluation-create@1"),
     tenantNamespace: tenantNamespaceSchema,
     detailLevel: detailLevelSchema.optional(),
-    inputBundle: inputBundleSchema,
-    client: z
-      .strictObject({
-        name: z.string().min(1).max(128),
-        version: z.string().min(1).max(64),
-      })
-      .optional(),
+    inputBundle: inputBundleSchema.optional(),
+    inputBundleRef: evaluationInputBundleReferenceSchema.optional(),
+    client: evaluationClientMetadataSchema.optional(),
     idempotencyKey: z.string().min(1).max(128).optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.tenantNamespace !== value.inputBundle.tenantNamespace) {
+    const hasInlineBundle = value.inputBundle !== undefined;
+    const hasReference = value.inputBundleRef !== undefined;
+    if (hasInlineBundle === hasReference) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["inputBundle"],
+        message: "exactly one of inputBundle or inputBundleRef is required",
+      });
+    }
+    if (value.inputBundle && value.tenantNamespace !== value.inputBundle.tenantNamespace) {
       ctx.addIssue({
         code: "custom",
         path: ["inputBundle", "tenantNamespace"],
@@ -356,7 +412,7 @@ export const evaluationCreatedResponseSchema = z.object({
   status: evaluationStatusSchema,
   statusUrl: z.string().min(1),
   inputDigests: z.object({
-    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    bundle: sha256DigestSchema,
   }),
 });
 
@@ -398,10 +454,10 @@ export const evaluationEvidenceSchema = z.object({
   tenantNamespace: tenantNamespaceSchema,
   detailLevel: detailLevelSchema,
   inputDigests: z.object({
-    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    corpus: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    policy: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    baseline: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    bundle: sha256DigestSchema,
+    corpus: sha256DigestSchema,
+    policy: sha256DigestSchema,
+    baseline: sha256DigestSchema,
   }),
   coverage: z.object({
     status: z.enum(["covered", "partially-covered", "uncovered"]),
@@ -434,10 +490,7 @@ export const evaluationEvidenceSchema = z.object({
       .string()
       .regex(/^sha256:[a-f0-9]{64}$/)
       .optional(),
-    artifactIds: z
-      .array(z.string().regex(/^sha256:[a-f0-9]{64}$/))
-      .max(16)
-      .optional(),
+    artifactIds: z.array(sha256DigestSchema).max(16).optional(),
     artifactIdsTruncated: z.boolean().optional(),
   }),
   provenance: z.object({
@@ -477,7 +530,7 @@ export const evaluationResultResponseSchema = z.object({
   startedAt: z.string().optional(),
   completedAt: z.string().optional(),
   inputDigests: z.object({
-    bundle: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    bundle: sha256DigestSchema,
   }),
   evidenceRef: z.string().optional(),
   mechanicalVerdict: z
@@ -528,6 +581,13 @@ export type ApiErrorBody = z.infer<typeof apiErrorSchema>;
 export type EvaluationDocument = z.infer<typeof evaluationDocumentSchema>;
 export type EditorialPolicy = z.infer<typeof editorialPolicySchema>;
 export type InputBundle = z.infer<typeof inputBundleSchema>;
+export type EvaluationInputBundleReference = z.infer<typeof evaluationInputBundleReferenceSchema>;
+export type EvaluationInputArtifactCreateRequest = z.infer<
+  typeof evaluationInputArtifactCreateRequestSchema
+>;
+export type EvaluationInputArtifactCreatedResponse = z.infer<
+  typeof evaluationInputArtifactCreatedResponseSchema
+>;
 export type EvaluationCreateRequest = z.infer<typeof evaluationCreateRequestSchema>;
 export type EvaluationCreatedResponse = z.infer<typeof evaluationCreatedResponseSchema>;
 export type EvaluationStatus = z.infer<typeof evaluationStatusSchema>;

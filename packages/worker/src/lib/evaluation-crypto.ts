@@ -1,6 +1,8 @@
 const ENVELOPE_SCHEMA = "language-tools/encrypted-input@1";
+export const INPUT_BUNDLE_ENVELOPE_SCHEMA = "language-tools/encrypted-input-bundle@1";
 const KEY_WRAP_AAD = "language-tools/input-key-wrap@1";
 const EPHEMERAL_PAYLOAD_AAD_SCHEMA = "language-tools/ephemeral-payload-aad@1";
+const INPUT_BUNDLE_PAYLOAD_AAD_SCHEMA = "language-tools/input-bundle-payload-aad@1";
 const KEY_VERSION = "v1";
 
 export type EncryptedInputEnvelope = {
@@ -19,6 +21,20 @@ export type EncryptedInputEnvelope = {
 export type WrappedInputKey = {
   nonce: string;
   wrappedDek: string;
+};
+
+export type EncryptedInputBundleEnvelope = {
+  schema: typeof INPUT_BUNDLE_ENVELOPE_SCHEMA;
+  kekVersion: typeof KEY_VERSION;
+  artifactId: string;
+  keyWrap: {
+    nonce: string;
+    wrappedDek: string;
+  };
+  payload: {
+    nonce: string;
+    ciphertext: string;
+  };
 };
 
 export type EncryptedPayload = {
@@ -167,6 +183,13 @@ export function evaluationPayloadAad(options: {
     options.inputDigest,
     options.chunkIndex === undefined ? "-" : String(options.chunkIndex),
   ].join("\u001f");
+}
+
+export function inputBundlePayloadAad(options: {
+  artifactId: string;
+  bundleDigest: string;
+}): string {
+  return [INPUT_BUNDLE_PAYLOAD_AAD_SCHEMA, options.artifactId, options.bundleDigest].join("\u001f");
 }
 
 export async function encryptPayloadWithDek(options: {

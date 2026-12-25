@@ -122,7 +122,7 @@ function mockContext(matchText = "das") {
 describe("parseEvaluationCreateRequest", () => {
   it("accepts a valid typed evaluation request", () => {
     const parsed = parseEvaluationCreateRequest(JSON.stringify(validCreateRequest()));
-    expect(parsed.inputBundle.corpus.documents).toHaveLength(1);
+    expect(parsed.inputBundle?.corpus.documents).toHaveLength(1);
   });
 
   it("does not invent a maximum allow-uncovered horizon in the generic engine", () => {

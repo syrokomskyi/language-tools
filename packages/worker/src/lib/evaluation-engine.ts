@@ -2,11 +2,13 @@ import {
   CAPABILITY_REVISION,
   EVALUATION_LIMITS,
   evaluationCreateRequestSchema,
+  evaluationInputArtifactCreateRequestSchema,
   type EditorialPolicy,
   type EvaluationCoverageFact,
   type EvaluationCreateRequest,
   type EvaluationEvidence,
   type EvaluationFinding,
+  type EvaluationInputArtifactCreateRequest,
   type InputBundle,
 } from "@warpgogol/language-tools";
 import { capabilityStatusForLanguage } from "./capabilities.js";
@@ -26,18 +28,7 @@ const EVALUATION_CACHE_LOOKUP_CONCURRENCY = 6;
 const DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT = 16;
 
 export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreateRequest {
-  if (!bodyText) {
-    throw serviceError(400, "invalid_request", "Request body must be a JSON object.", false);
-  }
-
-  let payload: unknown;
-  try {
-    payload = JSON.parse(bodyText);
-  } catch {
-    throw serviceError(400, "invalid_request", "Request body must be valid JSON.", false);
-  }
-
-  const parsed = evaluationCreateRequestSchema.safeParse(payload);
+  const parsed = evaluationCreateRequestSchema.safeParse(parseJsonBody(bodyText));
   if (!parsed.success) {
     throw serviceError(
       400,
@@ -53,13 +44,110 @@ export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreate
     );
   }
 
-  enforceEvaluationLimits(parsed.data);
-  enforceCoveragePolicyRules(parsed.data.inputBundle);
+  if (parsed.data.inputBundle) {
+    validateEvaluationInputBundle(parsed.data.inputBundle);
+  }
   return parsed.data;
 }
 
-export function enforceEvaluationLimits(request: EvaluationCreateRequest): void {
-  const documents = request.inputBundle.corpus.documents;
+export function parseEvaluationInputArtifactCreateRequest(
+  bodyText: string,
+): EvaluationInputArtifactCreateRequest {
+  const parsed = evaluationInputArtifactCreateRequestSchema.safeParse(parseJsonBody(bodyText));
+  if (!parsed.success) {
+    throw serviceError(
+      400,
+      "invalid_request",
+      "Evaluation input artifact request does not match the typed contract.",
+      false,
+      {
+        issues: parsed.error.issues.slice(0, 10).map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      },
+    );
+  }
+
+  validateEvaluationInputBundle(parsed.data.inputBundle);
+  return parsed.data;
+}
+
+function parseJsonBody(bodyText: string): unknown {
+  if (!bodyText) {
+    throw serviceError(400, "invalid_request", "Request body must be a JSON object.", false);
+  }
+
+  try {
+    return JSON.parse(bodyText);
+  } catch {
+    throw serviceError(400, "invalid_request", "Request body must be valid JSON.", false);
+  }
+}
+
+export async function summarizeEvaluationInputBundle(bundle: InputBundle): Promise<{
+  canonicalBundle: string;
+  inputBytes: number;
+  digests: {
+    bundle: string;
+    corpus: string;
+    policy: string;
+    baseline: string;
+  };
+  counts: {
+    documents: number;
+    segments: number;
+    chars: number;
+  };
+}> {
+  const canonicalBundle = canonicalJson(bundle);
+  const [bundleDigest, corpusDigest, policyDigest, baselineDigest] = await Promise.all([
+    sha256Hex(canonicalBundle),
+    sha256Hex(canonicalJson(bundle.corpus)),
+    sha256Hex(canonicalJson(bundle.policy)),
+    sha256Hex(canonicalJson(bundle.baseline)),
+  ]);
+  const counts = inputBundleCounts(bundle);
+  return {
+    canonicalBundle,
+    inputBytes: new TextEncoder().encode(canonicalBundle).byteLength,
+    digests: {
+      bundle: `sha256:${bundleDigest}`,
+      corpus: `sha256:${corpusDigest}`,
+      policy: `sha256:${policyDigest}`,
+      baseline: `sha256:${baselineDigest}`,
+    },
+    counts,
+  };
+}
+
+export function inputBundleCounts(bundle: InputBundle): {
+  documents: number;
+  segments: number;
+  chars: number;
+} {
+  let segments = 0;
+  let chars = 0;
+  for (const document of bundle.corpus.documents) {
+    segments += document.segments.length;
+    for (const segment of document.segments) {
+      chars += segment.text.length;
+    }
+  }
+  return {
+    documents: bundle.corpus.documents.length,
+    segments,
+    chars,
+  };
+}
+
+export function validateEvaluationInputBundle(bundle: InputBundle): void {
+  enforceEvaluationLimits(bundle);
+  enforceCoveragePolicyRules(bundle);
+}
+
+export function enforceEvaluationLimits(bundle: InputBundle): void {
+  const documents = bundle.corpus.documents;
   if (documents.length > EVALUATION_LIMITS.maxDocuments) {
     throw serviceError(
       413,
@@ -119,7 +207,7 @@ export function enforceEvaluationLimits(request: EvaluationCreateRequest): void 
   }
 }
 
-function enforceCoveragePolicyRules(bundle: InputBundle): void {
+export function enforceCoveragePolicyRules(bundle: InputBundle): void {
   const coverageLanguages = new Set<string>();
   bundle.policy.coverage.forEach((rule) => {
     if (coverageLanguages.has(rule.lang)) {

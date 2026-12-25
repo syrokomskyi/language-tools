@@ -4,12 +4,15 @@ import {
   createEvaluationInputChunks,
   decryptEvaluationChunkResult,
   decryptEvaluationInputChunk,
+  decryptEvaluationInputBundle,
   decryptEvaluationInputControl,
   encryptEvaluationChunkResult,
+  encryptEvaluationInputBundle,
   prepareEncryptedEvaluationInput,
   type EvaluationChunkResult,
 } from "../src/lib/evaluation-chunks.js";
 import { analyzeEvaluationChunk } from "../src/lib/evaluation-engine.js";
+import { canonicalJson, sha256Hex } from "../src/lib/evaluation-crypto.js";
 
 const inputKek = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const cacheKey = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -174,6 +177,96 @@ describe("evaluation input chunking", () => {
         dekBytes: control.dekBytes,
       }),
     ).resolves.toMatchObject({ chunkIndex: 0, cache: { hits: 1 } });
+  });
+});
+
+describe("sealed evaluation input bundle artifacts", () => {
+  it("encrypts and decrypts a canonical input bundle without exposing plaintext in the envelope", async () => {
+    const bundle = validBundle();
+    const bundleDigest = `sha256:${await sha256Hex(canonicalJson(bundle))}`;
+    const envelope = await encryptEvaluationInputBundle({
+      bundle,
+      artifactId: "inb_test",
+      bundleDigest,
+      kekMaterial: inputKek,
+    });
+
+    const serialized = JSON.stringify(envelope);
+    expect(serialized).not.toContain("das ist ein geheimer Test");
+    expect(serialized).not.toContain("Geheimwort");
+    expect(envelope).toMatchObject({
+      schema: "language-tools/encrypted-input-bundle@1",
+      kekVersion: "v1",
+      artifactId: "inb_test",
+    });
+
+    await expect(
+      decryptEvaluationInputBundle({
+        envelope,
+        bundleDigest,
+        expectedArtifactId: "inb_test",
+        kekMaterial: inputKek,
+      }),
+    ).resolves.toMatchObject({
+      artifactId: "inb_test",
+      bundle: {
+        corpus: {
+          documents: [
+            expect.objectContaining({
+              documentId: "doc-1",
+            }),
+          ],
+        },
+      },
+    });
+  });
+
+  it("fails closed on digest, artifact-identity, or ciphertext confusion", async () => {
+    const bundle = validBundle();
+    const bundleDigest = `sha256:${await sha256Hex(canonicalJson(bundle))}`;
+    const envelope = await encryptEvaluationInputBundle({
+      bundle,
+      artifactId: "inb_test",
+      bundleDigest,
+      kekMaterial: inputKek,
+    });
+
+    await expect(
+      decryptEvaluationInputBundle({
+        envelope,
+        bundleDigest: `sha256:${"0".repeat(64)}`,
+        expectedArtifactId: "inb_test",
+        kekMaterial: inputKek,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      decryptEvaluationInputBundle({
+        envelope,
+        bundleDigest,
+        expectedArtifactId: "inb_other",
+        kekMaterial: inputKek,
+      }),
+    ).rejects.toThrow("artifact identity");
+    await expect(
+      decryptEvaluationInputBundle({
+        envelope: { ...envelope, artifactId: "inb_other" },
+        bundleDigest,
+        kekMaterial: inputKek,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      decryptEvaluationInputBundle({
+        envelope: {
+          ...envelope,
+          payload: {
+            ...envelope.payload,
+            ciphertext: envelope.payload.ciphertext.replace(/.$/, "A"),
+          },
+        },
+        bundleDigest,
+        kekMaterial: inputKek,
+      }),
+    ).rejects.toThrow();
   });
 });
 

@@ -6,6 +6,8 @@ import {
   checkResponseSchema,
   evaluationCreateRequestSchema,
   evaluationCreatedResponseSchema,
+  evaluationInputArtifactCreateRequestSchema,
+  evaluationInputArtifactCreatedResponseSchema,
   evaluationResultResponseSchema,
   healthResponseSchema,
   type CapabilitiesResponse,
@@ -13,6 +15,8 @@ import {
   type CheckResponse,
   type EvaluationCreateRequest,
   type EvaluationCreatedResponse,
+  type EvaluationInputArtifactCreateRequest,
+  type EvaluationInputArtifactCreatedResponse,
   type EvaluationResultResponse,
   type HealthResponse,
 } from "./schemas.js";
@@ -69,6 +73,20 @@ export class LanguageToolsClient {
         body: JSON.stringify(typedRequest),
       },
       checkResponseSchema,
+    );
+  }
+
+  async createEvaluationInputArtifact(
+    request: EvaluationInputArtifactCreateRequest,
+  ): Promise<EvaluationInputArtifactCreatedResponse> {
+    const typedRequest = evaluationInputArtifactCreateRequestSchema.parse(request);
+    return this.#request(
+      "/v1/evaluation-input-artifacts",
+      {
+        method: "POST",
+        body: JSON.stringify(typedRequest),
+      },
+      evaluationInputArtifactCreatedResponseSchema,
     );
   }
 

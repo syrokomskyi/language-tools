@@ -5,6 +5,7 @@ import {
   evaluationCoverageViolationSchema,
   evaluationDocumentSchema,
   evaluationFindingSchema,
+  inputBundleSchema,
   type EditorialPolicy,
   type EvaluationCoverageFact,
   type EvaluationFinding,
@@ -12,13 +13,16 @@ import {
 } from "@warpgogol/language-tools";
 import { z } from "zod";
 import {
+  INPUT_BUNDLE_ENVELOPE_SCHEMA,
   canonicalJson,
   createWrappedInputKey,
   decryptPayloadWithDek,
   encryptPayloadWithDek,
   evaluationPayloadAad,
+  inputBundlePayloadAad,
   sha256Hex,
   unwrapInputKey,
+  type EncryptedInputBundleEnvelope,
   type EncryptedInputEnvelope,
   type EncryptedPayload,
 } from "./evaluation-crypto.js";
@@ -112,6 +116,63 @@ export type PreparedEvaluationInput = {
     envelope: EncryptedInputEnvelope;
   }>;
 };
+
+export async function encryptEvaluationInputBundle(options: {
+  bundle: InputBundle;
+  artifactId: string;
+  bundleDigest: string;
+  kekMaterial: string;
+}): Promise<EncryptedInputBundleEnvelope> {
+  const { dekBytes, keyWrap } = await createWrappedInputKey(options.kekMaterial);
+  const payload = await encryptPayloadWithDek({
+    plaintext: canonicalJson(options.bundle),
+    dekBytes,
+    aad: inputBundlePayloadAad({
+      artifactId: options.artifactId,
+      bundleDigest: options.bundleDigest,
+    }),
+  });
+  return {
+    schema: INPUT_BUNDLE_ENVELOPE_SCHEMA,
+    kekVersion: "v1",
+    artifactId: options.artifactId,
+    keyWrap,
+    payload,
+  };
+}
+
+export async function decryptEvaluationInputBundle(options: {
+  envelope: unknown;
+  bundleDigest: string;
+  kekMaterial: string;
+  expectedArtifactId?: string;
+}): Promise<{ bundle: InputBundle; artifactId: string }> {
+  const envelope = parseInputBundleEnvelope(options.envelope);
+  if (options.expectedArtifactId && envelope.artifactId !== options.expectedArtifactId) {
+    throw new Error(
+      "encrypted input bundle artifact identity does not match the expected artifact",
+    );
+  }
+  const dekBytes = await unwrapInputKey({
+    keyWrap: envelope.keyWrap,
+    kekMaterial: options.kekMaterial,
+  });
+  const plaintext = await decryptPayloadWithDek({
+    payload: envelope.payload,
+    dekBytes,
+    aad: inputBundlePayloadAad({
+      artifactId: envelope.artifactId,
+      bundleDigest: options.bundleDigest,
+    }),
+  });
+  const bundle = parseJsonWithSchema(plaintext, inputBundleSchema, "input bundle");
+  const canonicalBundle = canonicalJson(bundle);
+  const actualDigest = `sha256:${await sha256Hex(canonicalBundle)}`;
+  if (actualDigest !== options.bundleDigest) {
+    throw new Error("decrypted input bundle digest does not match the evaluated reference");
+  }
+  return { bundle, artifactId: envelope.artifactId };
+}
 
 export async function prepareEncryptedEvaluationInput(options: {
   bundle: InputBundle;
@@ -375,6 +436,20 @@ export async function decryptEvaluationChunkResult(options: {
     throw new Error("decrypted chunk result index does not match the requested chunk");
   }
   return result;
+}
+
+function parseInputBundleEnvelope(value: unknown): EncryptedInputBundleEnvelope {
+  const envelope = value as Partial<EncryptedInputBundleEnvelope> | undefined;
+  if (
+    !envelope ||
+    envelope.schema !== INPUT_BUNDLE_ENVELOPE_SCHEMA ||
+    envelope.kekVersion !== "v1" ||
+    typeof envelope.artifactId !== "string" ||
+    envelope.artifactId.length === 0
+  ) {
+    throw new Error("encrypted input bundle envelope is invalid or unsupported");
+  }
+  return envelope as EncryptedInputBundleEnvelope;
 }
 
 function parseInputEnvelope(value: unknown): EncryptedInputEnvelope {

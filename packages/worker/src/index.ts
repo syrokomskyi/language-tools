@@ -4,6 +4,7 @@ import {
   SYNC_CHECK_LIMITS,
   evaluationResultResponseSchema,
   type EvaluationCreateRequest,
+  type EvaluationInputArtifactCreateRequest,
 } from "@warpgogol/language-tools";
 import type { LanguageToolBackendProbe } from "./durable-object.js";
 import { authenticateServiceConsumer } from "./lib/access.js";
@@ -11,20 +12,34 @@ import { readBoundedJsonText } from "./lib/bounded-body.js";
 import { capabilitiesDocument } from "./lib/capabilities.js";
 import { executeCheck, parseCheckRequest } from "./lib/check.js";
 import { canonicalJson, sha256Hex } from "./lib/evaluation-crypto.js";
-import { prepareEncryptedEvaluationInput } from "./lib/evaluation-chunks.js";
-import { parseEvaluationCreateRequest } from "./lib/evaluation-engine.js";
-import { cleanupEvaluationRetention } from "./lib/evaluation-retention.js";
+import { encryptEvaluationInputBundle } from "./lib/evaluation-chunks.js";
 import {
+  parseEvaluationCreateRequest,
+  parseEvaluationInputArtifactCreateRequest,
+  summarizeEvaluationInputBundle,
+} from "./lib/evaluation-engine.js";
+import {
+  INPUT_ARTIFACT_RETENTION_MS,
+  cleanupEvaluationRetention,
+} from "./lib/evaluation-retention.js";
+import {
+  deleteArtifact,
   deleteArtifactsByPrefix,
+  findEvaluationInputArtifactByIdempotency,
   findEvaluationJobByIdempotency,
+  getEvaluationInputArtifact,
   getEvaluationJobById,
+  insertEvaluationInputArtifact,
   insertEvaluationJob,
   markEvaluationFailed,
+  markEvaluationInputArtifactDeleted,
   putJsonArtifact,
   readJsonArtifact,
+  releaseEvaluationInputArtifactReservation,
+  reserveEvaluationInputArtifact,
+  type EvaluationInputArtifactRecord,
   type EvaluationJobRecord,
 } from "./lib/evaluation-store.js";
-import { mapWithConcurrency } from "./lib/concurrency.js";
 import { landingResponse } from "./lib/landing.js";
 import { disposeRpcValue, withTimeout } from "./lib/rpc.js";
 import {
@@ -113,6 +128,25 @@ async function routeRequest(
     return jsonResponse(response);
   }
 
+  if (url.pathname === "/v1/evaluation-input-artifacts") {
+    requireMethod(request, "POST");
+    if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      throw serviceError(
+        415,
+        "unsupported_media_type",
+        "POST /v1/evaluation-input-artifacts requires application/json.",
+      );
+    }
+    const bodyText = await readBoundedJsonText(request, EVALUATION_LIMITS.maxPayloadBytes);
+    const artifactRequest = parseEvaluationInputArtifactCreateRequest(bodyText);
+    const created = await createEvaluationInputArtifact({
+      request: artifactRequest,
+      accessConsumerId: consumer.accessConsumerId,
+      env,
+    });
+    return jsonResponse(created.body, created.status);
+  }
+
   if (url.pathname === "/v1/evaluations") {
     requireMethod(request, "POST");
     if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
@@ -151,6 +185,137 @@ async function routeRequest(
   throw serviceError(404, "not_found", "The requested Language Tools resource does not exist.");
 }
 
+async function createEvaluationInputArtifact(options: {
+  request: EvaluationInputArtifactCreateRequest;
+  accessConsumerId: string;
+  env: Env;
+}): Promise<{ status: number; body: unknown }> {
+  const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
+  const summary = await summarizeEvaluationInputBundle(options.request.inputBundle);
+  const requestDigest = `sha256:${await sha256Hex(
+    canonicalJson({
+      schema: options.request.schema,
+      tenantNamespace: options.request.tenantNamespace,
+      inputBundleDigest: summary.digests.bundle,
+      client: options.request.client,
+      idempotencyKey: options.request.idempotencyKey,
+    }),
+  )}`;
+
+  if (options.request.idempotencyKey) {
+    const existing = await findEvaluationInputArtifactByIdempotency(
+      options.env,
+      tenantScope,
+      options.request.idempotencyKey,
+    );
+    if (existing) {
+      if (existing.requestDigest !== requestDigest) {
+        throw serviceError(
+          409,
+          "idempotency_conflict",
+          "The idempotency key was already used with a different evaluation input artifact request.",
+          false,
+        );
+      }
+      return {
+        status: 200,
+        body: evaluationInputArtifactCreatedBody(existing),
+      };
+    }
+  }
+
+  const artifactId = `inb_${crypto.randomUUID()}`;
+  const nowMs = Date.now();
+  const createdAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + INPUT_ARTIFACT_RETENTION_MS).toISOString();
+  const artifactKey = `input/artifacts/${artifactId}.encrypted.json`;
+  const envelope = await encryptEvaluationInputBundle({
+    bundle: options.request.inputBundle,
+    artifactId,
+    bundleDigest: summary.digests.bundle,
+    kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
+  });
+  await putJsonArtifact(options.env, artifactKey, envelope);
+  const artifact: EvaluationInputArtifactRecord = {
+    artifactId,
+    tenantScope,
+    tenantNamespace: options.request.tenantNamespace,
+    status: "sealed",
+    createdAt,
+    expiresAt,
+    bundleDigest: summary.digests.bundle,
+    corpusDigest: summary.digests.corpus,
+    policyDigest: summary.digests.policy,
+    baselineDigest: summary.digests.baseline,
+    requestDigest,
+    ...(options.request.idempotencyKey ? { idempotencyKey: options.request.idempotencyKey } : {}),
+    artifactKey,
+    inputBytes: summary.inputBytes,
+    segmentCount: summary.counts.segments,
+    documentCount: summary.counts.documents,
+    charCount: summary.counts.chars,
+  };
+
+  try {
+    await insertEvaluationInputArtifact(options.env, artifact);
+  } catch (error) {
+    await deleteArtifact(options.env, artifactKey).catch(() => undefined);
+    if (options.request.idempotencyKey) {
+      const existing = await findEvaluationInputArtifactByIdempotency(
+        options.env,
+        tenantScope,
+        options.request.idempotencyKey,
+      );
+      if (existing) {
+        if (existing.requestDigest === requestDigest) {
+          return {
+            status: 200,
+            body: evaluationInputArtifactCreatedBody(existing),
+          };
+        }
+        throw serviceError(
+          409,
+          "idempotency_conflict",
+          "The idempotency key was already used with a different evaluation input artifact request.",
+          false,
+        );
+      }
+    }
+    throw error;
+  }
+
+  return {
+    status: 201,
+    body: evaluationInputArtifactCreatedBody(artifact),
+  };
+}
+
+function evaluationInputArtifactCreatedBody(artifact: EvaluationInputArtifactRecord) {
+  return {
+    schema: "language-tools/evaluation-input-artifact-created@1" as const,
+    artifactId: artifact.artifactId,
+    tenantNamespace: artifact.tenantNamespace,
+    createdAt: artifact.createdAt,
+    expiresAt: artifact.expiresAt,
+    inputBundleRef: {
+      artifactId: artifact.artifactId,
+      bundleDigest: artifact.bundleDigest,
+    },
+    inputDigests: {
+      bundle: artifact.bundleDigest,
+      corpus: artifact.corpusDigest,
+      policy: artifact.policyDigest,
+      baseline: artifact.baselineDigest,
+    },
+    counts: {
+      documents: artifact.documentCount,
+      segments: artifact.segmentCount,
+      chars: artifact.charCount,
+    },
+    inputBytes: artifact.inputBytes,
+  };
+}
+
 async function createEvaluation(options: {
   request: EvaluationCreateRequest;
   accessConsumerId: string;
@@ -159,8 +324,28 @@ async function createEvaluation(options: {
   ctx: ExecutionContext;
 }): Promise<{ status: number; body: unknown }> {
   const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
-  const canonicalRequest = canonicalJson(options.request);
-  const requestDigest = `sha256:${await sha256Hex(canonicalRequest)}`;
+  const inlineSummary = options.request.inputBundle
+    ? await summarizeEvaluationInputBundle(options.request.inputBundle)
+    : undefined;
+  const inputDigest = inlineSummary?.digests.bundle ?? options.request.inputBundleRef?.bundleDigest;
+  if (!inputDigest) {
+    throw serviceError(
+      400,
+      "invalid_request",
+      "Exactly one of inputBundle or inputBundleRef is required.",
+      false,
+    );
+  }
+  const requestDigest = `sha256:${await sha256Hex(
+    canonicalJson({
+      schema: options.request.schema,
+      tenantNamespace: options.request.tenantNamespace,
+      detailLevel: options.request.detailLevel,
+      inputBundleDigest: inputDigest,
+      client: options.request.client,
+      idempotencyKey: options.request.idempotencyKey,
+    }),
+  )}`;
 
   if (options.request.idempotencyKey) {
     const existing = await findEvaluationJobByIdempotency(
@@ -185,34 +370,52 @@ async function createEvaluation(options: {
   }
 
   const evaluationId = `eval_${crypto.randomUUID()}`;
-  const inputPlaintext = canonicalJson(options.request.inputBundle);
-  const inputDigest = `sha256:${await sha256Hex(inputPlaintext)}`;
   const inputPrefix = `input/evaluations/${evaluationId}/`;
   const resultChunkPrefix = `results/evaluations/${evaluationId}/chunks/`;
-  const inputArtifactKey = `${inputPrefix}control.encrypted.json`;
   const resultArtifactKey = `results/evaluations/${evaluationId}.json`;
-  const preparedInput = await prepareEncryptedEvaluationInput({
-    bundle: options.request.inputBundle,
-    evaluationId,
-    inputDigest,
-    inputChunkKeyPrefix: `${inputPrefix}chunks/`,
-    resultChunkKeyPrefix: resultChunkPrefix,
-    kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
-  });
-  try {
-    await mapWithConcurrency(preparedInput.chunks, 8, async (chunk) => {
-      await putJsonArtifact(options.env, chunk.descriptor.artifactKey, chunk.envelope);
+  let inputArtifactKey: string;
+  let inputBytes: number;
+  let segmentCount: number;
+  let documentCount: number;
+  let artifactRecord: EvaluationInputArtifactRecord | undefined;
+
+  if (options.request.inputBundleRef) {
+    artifactRecord = await reserveInputArtifactForEvaluation({
+      env: options.env,
+      tenantScope,
+      reference: options.request.inputBundleRef,
+      evaluationId,
     });
-    await putJsonArtifact(options.env, inputArtifactKey, preparedInput.controlEnvelope);
-  } catch (error) {
-    await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
-    throw error;
+    inputArtifactKey = artifactRecord.artifactKey;
+    inputBytes = artifactRecord.inputBytes;
+    segmentCount = artifactRecord.segmentCount;
+    documentCount = artifactRecord.documentCount;
+  } else if (options.request.inputBundle && inlineSummary) {
+    inputArtifactKey = `${inputPrefix}bundle.encrypted.json`;
+    inputBytes = inlineSummary.inputBytes;
+    segmentCount = inlineSummary.counts.segments;
+    documentCount = inlineSummary.counts.documents;
+    const envelope = await encryptEvaluationInputBundle({
+      bundle: options.request.inputBundle,
+      artifactId: evaluationId,
+      bundleDigest: inputDigest,
+      kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
+    });
+    try {
+      await putJsonArtifact(options.env, inputArtifactKey, envelope);
+    } catch (error) {
+      await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
+      throw error;
+    }
+  } else {
+    throw serviceError(
+      400,
+      "invalid_request",
+      "Exactly one of inputBundle or inputBundleRef is required.",
+      false,
+    );
   }
-  const inputBytes = new TextEncoder().encode(inputPlaintext).byteLength;
-  const segmentCount = options.request.inputBundle.corpus.documents.reduce(
-    (sum, document) => sum + document.segments.length,
-    0,
-  );
+
   const job: EvaluationJobRecord = {
     evaluationId,
     tenantScope,
@@ -227,14 +430,23 @@ async function createEvaluation(options: {
     resultArtifactKey,
     inputBytes,
     segmentCount,
-    documentCount: options.request.inputBundle.corpus.documents.length,
+    documentCount,
     workflowInstanceId: evaluationId,
   };
 
   try {
     await insertEvaluationJob(options.env, job);
   } catch (error) {
-    await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
+    if (artifactRecord) {
+      await releaseEvaluationInputArtifactReservation({
+        env: options.env,
+        tenantScope,
+        artifactId: artifactRecord.artifactId,
+        evaluationId,
+      }).catch(() => undefined);
+    } else {
+      await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
+    }
     if (options.request.idempotencyKey) {
       const existing = await findEvaluationJobByIdempotency(
         options.env,
@@ -278,6 +490,14 @@ async function createEvaluation(options: {
       errorMessage: "Evaluation workflow could not be started.",
     }).catch(() => undefined);
     await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
+    if (artifactRecord) {
+      await deleteArtifact(options.env, artifactRecord.artifactKey).catch(() => undefined);
+      await markEvaluationInputArtifactDeleted({
+        env: options.env,
+        artifactId: artifactRecord.artifactId,
+        deletedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    }
     throw serviceError(
       503,
       "workflow_unavailable",
@@ -293,6 +513,77 @@ async function createEvaluation(options: {
     status: 202,
     body: evaluationCreatedBody(job, options.origin),
   };
+}
+
+async function reserveInputArtifactForEvaluation(options: {
+  env: Env;
+  tenantScope: string;
+  reference: { artifactId: string; bundleDigest: string };
+  evaluationId: string;
+}): Promise<EvaluationInputArtifactRecord> {
+  const artifact = await getEvaluationInputArtifact(
+    options.env,
+    options.tenantScope,
+    options.reference.artifactId,
+  );
+  if (!artifact) {
+    throw serviceError(
+      404,
+      "input_artifact_not_found",
+      "The referenced evaluation input artifact does not exist.",
+      false,
+    );
+  }
+  if (artifact.bundleDigest !== options.reference.bundleDigest) {
+    throw serviceError(
+      409,
+      "input_bundle_digest_mismatch",
+      "The referenced evaluation input artifact digest does not match the stored artifact.",
+      false,
+    );
+  }
+  const nowIso = new Date().toISOString();
+  if (artifact.status === "consumed") {
+    throw serviceError(
+      409,
+      "input_artifact_already_consumed",
+      "The referenced evaluation input artifact was already consumed by another evaluation.",
+      false,
+    );
+  }
+  if (artifact.status === "deleted") {
+    throw serviceError(
+      410,
+      "input_artifact_unavailable",
+      "The referenced evaluation input artifact is no longer available.",
+      false,
+    );
+  }
+  if (artifact.expiresAt <= nowIso) {
+    throw serviceError(
+      410,
+      "input_artifact_expired",
+      "The referenced evaluation input artifact has expired.",
+      false,
+    );
+  }
+  const reserved = await reserveEvaluationInputArtifact({
+    env: options.env,
+    tenantScope: options.tenantScope,
+    artifactId: options.reference.artifactId,
+    bundleDigest: options.reference.bundleDigest,
+    evaluationId: options.evaluationId,
+    nowIso,
+  });
+  if (!reserved) {
+    throw serviceError(
+      409,
+      "input_artifact_already_consumed",
+      "The referenced evaluation input artifact was already consumed by another evaluation.",
+      false,
+    );
+  }
+  return artifact;
 }
 
 function evaluationCreatedBody(job: EvaluationJobRecord, origin: string) {

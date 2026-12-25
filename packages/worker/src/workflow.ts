@@ -2,15 +2,23 @@ import { WorkflowEntrypoint, WorkflowStep } from "cloudflare:workers";
 import type { WorkflowEvent } from "cloudflare:workers";
 import {
   decryptEvaluationChunkResult,
+  decryptEvaluationInputBundle,
   decryptEvaluationInputChunk,
   decryptEvaluationInputControl,
   encryptEvaluationChunkResult,
+  prepareEncryptedEvaluationInput,
 } from "./lib/evaluation-chunks.js";
-import { analyzeEvaluationChunk, buildEvaluationEvidence } from "./lib/evaluation-engine.js";
 import {
+  analyzeEvaluationChunk,
+  buildEvaluationEvidence,
+  validateEvaluationInputBundle,
+} from "./lib/evaluation-engine.js";
+import {
+  deleteArtifact,
   deleteArtifactsByPrefix,
   getEvaluationJobById,
   markEvaluationFailed,
+  markEvaluationInputArtifactDeleted,
   markEvaluationRunning,
   markEvaluationSucceeded,
   putJsonArtifact,
@@ -34,6 +42,13 @@ type ChunkWorkItem = {
   charCount: number;
 };
 
+type PreparedInputMetadata = {
+  controlArtifactKey: string;
+  sealedSourceArtifactKey: string;
+  managedInputArtifactId?: string;
+  chunks: ChunkWorkItem[];
+};
+
 export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkflowParams> {
   override async run(
     event: Readonly<WorkflowEvent<EvaluationWorkflowParams>>,
@@ -47,8 +62,68 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         await markEvaluationRunning(this.env, params.evaluationId);
       });
 
-      const controlMetadata = await step.do(
-        "read-input-control-metadata",
+      const preparation = await step.do(
+        "prepare-evaluation-input",
+        {
+          retries: {
+            limit: 2,
+            delay: "10 seconds",
+            backoff: "exponential",
+          },
+          timeout: "15 minutes",
+        },
+        async (): Promise<PreparedInputMetadata> => {
+          const job = await getEvaluationJobById(this.env, params.evaluationId);
+          if (!job) {
+            throw new Error("evaluation job metadata is missing");
+          }
+          const envelope = await readJsonArtifact(this.env, job.inputArtifactKey);
+          if (!envelope) {
+            throw new Error("encrypted input bundle artifact is missing");
+          }
+          const managedInputArtifactId = managedInputArtifactIdFromKey(job.inputArtifactKey);
+          const { bundle } = await decryptEvaluationInputBundle({
+            envelope,
+            bundleDigest: job.inputDigest,
+            expectedArtifactId: managedInputArtifactId ?? params.evaluationId,
+            kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+          });
+          if (bundle.tenantNamespace !== job.tenantNamespace) {
+            throw new Error("decrypted input bundle tenant does not match the evaluation job");
+          }
+          validateEvaluationInputBundle(bundle);
+
+          const controlArtifactKey = `${inputPrefix}control.encrypted.json`;
+          const preparedInput = await prepareEncryptedEvaluationInput({
+            bundle,
+            evaluationId: params.evaluationId,
+            inputDigest: job.inputDigest,
+            inputChunkKeyPrefix: `${inputPrefix}chunks/`,
+            resultChunkKeyPrefix: resultChunkPrefix,
+            kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+          });
+          await mapWithConcurrency(preparedInput.chunks, 8, async (chunk) => {
+            await putJsonArtifact(this.env, chunk.descriptor.artifactKey, chunk.envelope);
+          });
+          await putJsonArtifact(this.env, controlArtifactKey, preparedInput.controlEnvelope);
+          return {
+            controlArtifactKey,
+            sealedSourceArtifactKey: job.inputArtifactKey,
+            ...(managedInputArtifactId ? { managedInputArtifactId } : {}),
+            chunks: preparedInput.chunks.map((chunk) => ({
+              index: chunk.descriptor.index,
+              artifactKey: chunk.descriptor.artifactKey,
+              resultArtifactKey: chunk.descriptor.resultArtifactKey,
+              documentCount: chunk.descriptor.documentCount,
+              segmentCount: chunk.descriptor.segmentCount,
+              charCount: chunk.descriptor.charCount,
+            })),
+          };
+        },
+      );
+
+      await step.do(
+        "delete-sealed-input-bundle",
         {
           retries: {
             limit: 2,
@@ -57,31 +132,15 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
           },
           timeout: "5 minutes",
         },
-        async (): Promise<{ chunks: ChunkWorkItem[] }> => {
-          const job = await getEvaluationJobById(this.env, params.evaluationId);
-          if (!job) {
-            throw new Error("evaluation job metadata is missing");
+        async () => {
+          await deleteArtifact(this.env, preparation.sealedSourceArtifactKey);
+          if (preparation.managedInputArtifactId) {
+            await markEvaluationInputArtifactDeleted({
+              env: this.env,
+              artifactId: preparation.managedInputArtifactId,
+              deletedAt: new Date().toISOString(),
+            });
           }
-          const envelope = await readJsonArtifact(this.env, job.inputArtifactKey);
-          if (!envelope) {
-            throw new Error("encrypted input control artifact is missing");
-          }
-          const { control } = await decryptEvaluationInputControl({
-            envelope,
-            evaluationId: params.evaluationId,
-            inputDigest: job.inputDigest,
-            kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
-          });
-          return {
-            chunks: control.chunks.map((chunk) => ({
-              index: chunk.index,
-              artifactKey: chunk.artifactKey,
-              resultArtifactKey: chunk.resultArtifactKey,
-              documentCount: chunk.documentCount,
-              segmentCount: chunk.segmentCount,
-              charCount: chunk.charCount,
-            })),
-          };
         },
       );
 
@@ -93,10 +152,10 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
       }> = [];
       for (
         let batchStart = 0;
-        batchStart < controlMetadata.chunks.length;
+        batchStart < preparation.chunks.length;
         batchStart += CHUNK_STEP_PARALLELISM
       ) {
-        const batch = controlMetadata.chunks.slice(batchStart, batchStart + CHUNK_STEP_PARALLELISM);
+        const batch = preparation.chunks.slice(batchStart, batchStart + CHUNK_STEP_PARALLELISM);
         const batchOutcomes = await Promise.all(
           batch.map((item) =>
             step.do(
@@ -114,7 +173,10 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
                 if (!job) {
                   throw new Error("evaluation job metadata is missing");
                 }
-                const controlEnvelope = await readJsonArtifact(this.env, job.inputArtifactKey);
+                const controlEnvelope = await readJsonArtifact(
+                  this.env,
+                  preparation.controlArtifactKey,
+                );
                 if (!controlEnvelope) {
                   throw new Error("encrypted input control artifact is missing");
                 }
@@ -178,7 +240,7 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
           if (!job) {
             throw new Error("evaluation job metadata is missing");
           }
-          const controlEnvelope = await readJsonArtifact(this.env, job.inputArtifactKey);
+          const controlEnvelope = await readJsonArtifact(this.env, preparation.controlArtifactKey);
           if (!controlEnvelope) {
             throw new Error("encrypted input control artifact is missing");
           }
@@ -188,7 +250,7 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
             inputDigest: job.inputDigest,
             kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
           });
-          const chunkResults = await mapWithConcurrency(controlMetadata.chunks, 8, async (item) => {
+          const chunkResults = await mapWithConcurrency(preparation.chunks, 8, async (item) => {
             const encryptedResult = await readJsonArtifact(this.env, item.resultArtifactKey);
             if (!encryptedResult) {
               throw new Error("encrypted chunk result artifact is missing");
@@ -270,13 +332,37 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         .catch(() => undefined);
       await step
         .do("delete-failed-ephemeral-artifacts", async () => {
-          await deleteArtifactsByPrefix(this.env, inputPrefix);
-          await deleteArtifactsByPrefix(this.env, resultChunkPrefix);
+          await cleanupFailedEphemeralArtifacts(this.env, params.evaluationId);
         })
         .catch(() => undefined);
       throw error;
     }
   }
+}
+
+async function cleanupFailedEphemeralArtifacts(env: Env, evaluationId: string): Promise<void> {
+  const inputPrefix = `input/evaluations/${evaluationId}/`;
+  const resultChunkPrefix = `results/evaluations/${evaluationId}/chunks/`;
+  const job = await getEvaluationJobById(env, evaluationId).catch(() => undefined);
+  await deleteArtifactsByPrefix(env, inputPrefix).catch(() => undefined);
+  await deleteArtifactsByPrefix(env, resultChunkPrefix).catch(() => undefined);
+  if (job && !job.inputArtifactKey.startsWith(inputPrefix)) {
+    await deleteArtifact(env, job.inputArtifactKey).catch(() => undefined);
+  }
+  const managedInputArtifactId = job
+    ? managedInputArtifactIdFromKey(job.inputArtifactKey)
+    : undefined;
+  if (managedInputArtifactId) {
+    await markEvaluationInputArtifactDeleted({
+      env,
+      artifactId: managedInputArtifactId,
+      deletedAt: new Date().toISOString(),
+    }).catch(() => undefined);
+  }
+}
+
+function managedInputArtifactIdFromKey(key: string): string | undefined {
+  return /^input\/artifacts\/([^/]+)\.encrypted\.json$/.exec(key)?.[1];
 }
 
 function classifyWorkflowError(error: unknown): {

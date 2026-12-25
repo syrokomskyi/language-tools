@@ -6,6 +6,8 @@ import {
   editorialPolicySchema,
   evaluationCreateRequestSchema,
   evaluationEvidenceSchema,
+  evaluationInputArtifactCreateRequestSchema,
+  evaluationInputArtifactCreatedResponseSchema,
   cloudflareServiceTokenHeaders,
   type EvaluationEvidence,
 } from "../src/index.js";
@@ -108,6 +110,97 @@ describe("evaluation contract", () => {
 
   it("accepts a minimal typed evaluation create request", () => {
     expect(evaluationCreateRequestSchema.parse(validCreate()).tenantNamespace).toBe("warpgogol");
+  });
+
+  it("accepts a reference evaluation create request", () => {
+    const request = validCreate();
+    const inputBundle = request.inputBundle;
+    delete (request as { inputBundle?: unknown }).inputBundle;
+    Object.assign(request, {
+      inputBundleRef: {
+        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+        bundleDigest: `sha256:${"a".repeat(64)}`,
+      },
+    });
+
+    const parsed = evaluationCreateRequestSchema.parse(request);
+    expect(parsed.inputBundle).toBeUndefined();
+    expect(parsed.inputBundleRef?.artifactId).toBe("inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e");
+    expect(inputBundle.schema).toBe("language-tools/input-bundle@1");
+  });
+
+  it("fails closed unless exactly one evaluation input transport is present", () => {
+    const missing = validCreate();
+    delete (missing as { inputBundle?: unknown }).inputBundle;
+    expect(evaluationCreateRequestSchema.safeParse(missing).success).toBe(false);
+
+    const both = validCreate();
+    Object.assign(both, {
+      inputBundleRef: {
+        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+        bundleDigest: `sha256:${"a".repeat(64)}`,
+      },
+    });
+    expect(evaluationCreateRequestSchema.safeParse(both).success).toBe(false);
+  });
+
+  it("accepts a typed evaluation input artifact upload request", () => {
+    const artifactRequest = {
+      schema: "language-tools/evaluation-input-artifact-create@1",
+      tenantNamespace: "warpgogol",
+      inputBundle: validCreate().inputBundle,
+      client: {
+        name: "contract-test",
+        version: "0",
+      },
+      idempotencyKey: "artifact-upload-1",
+    };
+
+    expect(evaluationInputArtifactCreateRequestSchema.parse(artifactRequest)).toMatchObject({
+      tenantNamespace: "warpgogol",
+      idempotencyKey: "artifact-upload-1",
+    });
+  });
+
+  it("rejects an artifact upload whose bundle tenant differs", () => {
+    const artifactRequest = {
+      schema: "language-tools/evaluation-input-artifact-create@1",
+      tenantNamespace: "warpgogol",
+      inputBundle: validCreate().inputBundle,
+    };
+    artifactRequest.inputBundle.tenantNamespace = "other-tenant";
+
+    expect(evaluationInputArtifactCreateRequestSchema.safeParse(artifactRequest).success).toBe(
+      false,
+    );
+  });
+
+  it("accepts the typed input artifact creation response", () => {
+    expect(
+      evaluationInputArtifactCreatedResponseSchema.parse({
+        schema: "language-tools/evaluation-input-artifact-created@1",
+        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+        tenantNamespace: "warpgogol",
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        inputBundleRef: {
+          artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+          bundleDigest: `sha256:${"a".repeat(64)}`,
+        },
+        inputDigests: {
+          bundle: `sha256:${"a".repeat(64)}`,
+          corpus: `sha256:${"b".repeat(64)}`,
+          policy: `sha256:${"c".repeat(64)}`,
+          baseline: `sha256:${"d".repeat(64)}`,
+        },
+        counts: {
+          documents: 1,
+          segments: 1,
+          chars: 17,
+        },
+        inputBytes: 512,
+      }).inputBundleRef.bundleDigest,
+    ).toBe(`sha256:${"a".repeat(64)}`);
   });
 
   const validEvidence = (): EvaluationEvidence => ({
@@ -276,6 +369,87 @@ describe("LanguageToolsClient", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("CF-Access-Client-Id")).toBe("id");
     expect(headers.get("CF-Access-Client-Secret")).toBe("secret");
+  });
+
+  it("uploads an evaluation input artifact through the typed endpoint", async () => {
+    const bodies: string[] = [];
+    const urls: string[] = [];
+    const artifactResponse = {
+      schema: "language-tools/evaluation-input-artifact-created@1",
+      artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+      tenantNamespace: "warpgogol",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      inputBundleRef: {
+        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
+        bundleDigest: `sha256:${"a".repeat(64)}`,
+      },
+      inputDigests: {
+        bundle: `sha256:${"a".repeat(64)}`,
+        corpus: `sha256:${"b".repeat(64)}`,
+        policy: `sha256:${"c".repeat(64)}`,
+        baseline: `sha256:${"d".repeat(64)}`,
+      },
+      counts: {
+        documents: 1,
+        segments: 1,
+        chars: 17,
+      },
+      inputBytes: 512,
+    };
+    const client = new LanguageToolsClient({
+      baseUrl: "https://dev.language.warpgogol.com",
+      fetch: (async (url: string, init?: RequestInit) => {
+        urls.push(url);
+        bodies.push(String(init?.body));
+        return new Response(JSON.stringify(artifactResponse), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    const inputBundle = {
+      schema: "language-tools/input-bundle@1" as const,
+      bundleRevision: "bundle-1",
+      tenantNamespace: "warpgogol",
+      createdAt: new Date().toISOString(),
+      corpus: {
+        schema: "test/corpus@1",
+        documents: [
+          {
+            documentId: "doc-1",
+            lang: "de",
+            segments: [{ segmentId: "s1", text: "Das ist ein Test." }],
+          },
+        ],
+      },
+      policy: {
+        schema: "language-tools/editorial-policy@1" as const,
+        allowTerms: [],
+        disabledRules: [],
+        coverage: [{ lang: "de" as const, rule: "require-verified" as const }],
+      },
+      baseline: {
+        schema: "test/baseline@1",
+        entries: [],
+      },
+      editorial: {
+        revision: "editorial-1",
+      },
+    };
+    await expect(
+      client.createEvaluationInputArtifact({
+        schema: "language-tools/evaluation-input-artifact-create@1",
+        tenantNamespace: "warpgogol",
+        inputBundle,
+      }),
+    ).resolves.toMatchObject({ artifactId: artifactResponse.artifactId });
+    expect(urls).toEqual(["https://dev.language.warpgogol.com/v1/evaluation-input-artifacts"]);
+    expect(JSON.parse(bodies[0])).toMatchObject({
+      schema: "language-tools/evaluation-input-artifact-create@1",
+      tenantNamespace: "warpgogol",
+    });
   });
 
   it("decodes typed API errors", async () => {

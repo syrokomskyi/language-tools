@@ -7,16 +7,20 @@ import { createHash } from "node:crypto";
 const options = parseArgs(process.argv.slice(2));
 if (!options.baseUrl || !options.input || !options.output) {
   console.error(
-    "Usage: node scripts/run-evaluation-measurement.mjs --base-url <url> --input <create-request.json> --output <summary.json> [--token-env <path>] [--timeout-minutes <n>] [--poll-interval-seconds <n>]",
+    "Usage: node scripts/run-evaluation-measurement.mjs --base-url <url> --input <create-request.json> --output <summary.json> [--token-env <path>] [--timeout-minutes <n>] [--poll-interval-seconds <n>] [--transport inline|artifact]",
   );
   process.exit(2);
 }
 
 const timeoutMinutes = numberOption(options.timeoutMinutes, 240, "--timeout-minutes");
 const pollIntervalSeconds = numberOption(options.pollIntervalSeconds, 5, "--poll-interval-seconds");
+const transport = options.transport ?? "inline";
+if (!["inline", "artifact"].includes(transport)) {
+  throw new Error("--transport must be inline or artifact");
+}
 const inputBytes = readFileSync(options.input);
 const inputDigest = `sha256:${createHash("sha256").update(inputBytes).digest("hex")}`;
-const { evaluationCreateRequestSchema } = await import(
+const { evaluationCreateRequestSchema, evaluationInputArtifactCreateRequestSchema } = await import(
   new URL("../packages/language-tools/dist/index.js", import.meta.url)
 );
 const parsed = evaluationCreateRequestSchema.safeParse(JSON.parse(inputBytes.toString("utf8")));
@@ -44,11 +48,64 @@ const headers = {
 
 const started = Date.now();
 const events = [];
-record("create-start", { bytes: inputBytes.byteLength, inputDigest });
+let createBody = inputBytes;
+let artifact;
+if (transport === "artifact") {
+  if (!parsed.data.inputBundle) {
+    throw new Error("--transport artifact requires an inline inputBundle in the input file");
+  }
+  const artifactRequest = stripUndefined({
+    schema: "language-tools/evaluation-input-artifact-create@1",
+    tenantNamespace: parsed.data.tenantNamespace,
+    inputBundle: parsed.data.inputBundle,
+    client: parsed.data.client,
+    idempotencyKey: parsed.data.idempotencyKey,
+  });
+  const artifactParsed = evaluationInputArtifactCreateRequestSchema.safeParse(artifactRequest);
+  if (!artifactParsed.success) {
+    throw new Error(
+      `derived artifact request does not match its schema: ${JSON.stringify(artifactParsed.error.issues.slice(0, 5))}`,
+    );
+  }
+  const artifactBytes = new TextEncoder().encode(JSON.stringify(artifactParsed.data));
+  record("artifact-create-start", { bytes: artifactBytes.byteLength });
+  artifact = await fetchJson(`${baseUrl}/v1/evaluation-input-artifacts`, {
+    method: "POST",
+    headers,
+    body: artifactBytes,
+    timeoutMs: 120_000,
+  });
+  record("artifact-created", {
+    artifactId: artifact.artifactId,
+    expiresAt: artifact.expiresAt,
+    inputBundleRef: artifact.inputBundleRef,
+    counts: artifact.counts,
+  });
+  createBody = new TextEncoder().encode(
+    JSON.stringify(
+      evaluationCreateRequestSchema.parse(
+        stripUndefined({
+          schema: parsed.data.schema,
+          tenantNamespace: parsed.data.tenantNamespace,
+          detailLevel: parsed.data.detailLevel,
+          inputBundleRef: artifact.inputBundleRef,
+          client: parsed.data.client,
+          idempotencyKey: parsed.data.idempotencyKey,
+        }),
+      ),
+    ),
+  );
+}
+record("create-start", {
+  bytes: createBody.byteLength,
+  inputDigest,
+  transport,
+  ...(artifact ? { artifactId: artifact.artifactId } : {}),
+});
 const created = await fetchJson(`${baseUrl}/v1/evaluations`, {
   method: "POST",
   headers,
-  body: inputBytes,
+  body: createBody,
   timeoutMs: 120_000,
 });
 record("created", {
@@ -100,6 +157,16 @@ function summarize(final, events, inputDigest) {
   return {
     schema: "language-tools/evaluation-measurement-summary@1",
     measuredAt: new Date().toISOString(),
+    transport,
+    artifact: artifact
+      ? {
+          artifactId: artifact.artifactId,
+          expiresAt: artifact.expiresAt,
+          inputBundleRef: artifact.inputBundleRef,
+          counts: artifact.counts,
+          inputBytes: artifact.inputBytes,
+        }
+      : undefined,
     evaluationId: final.evaluationId,
     status: final.status,
     createdAt: final.createdAt,
@@ -134,6 +201,10 @@ function summarize(final, events, inputDigest) {
     error: final.error ?? null,
     events,
   };
+}
+
+function stripUndefined(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
 function countBy(values, keyOf) {

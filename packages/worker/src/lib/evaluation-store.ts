@@ -24,6 +24,52 @@ export type EvaluationJobRecord = {
   workflowInstanceId: string;
 };
 
+export type EvaluationInputArtifactStatus = "sealed" | "consumed" | "deleted";
+
+export type EvaluationInputArtifactRecord = {
+  artifactId: string;
+  tenantScope: string;
+  tenantNamespace: string;
+  status: EvaluationInputArtifactStatus;
+  createdAt: string;
+  expiresAt: string;
+  deletedAt?: string;
+  bundleDigest: string;
+  corpusDigest: string;
+  policyDigest: string;
+  baselineDigest: string;
+  requestDigest?: string;
+  idempotencyKey?: string;
+  artifactKey: string;
+  inputBytes: number;
+  segmentCount: number;
+  documentCount: number;
+  charCount: number;
+  consumedEvaluationId?: string;
+};
+
+type EvaluationInputArtifactRow = {
+  artifact_id: string;
+  tenant_scope: string;
+  tenant_namespace: string;
+  status: EvaluationInputArtifactStatus;
+  created_at: string;
+  expires_at: string;
+  deleted_at: string | null;
+  bundle_digest: string;
+  corpus_digest: string;
+  policy_digest: string;
+  baseline_digest: string;
+  request_digest: string | null;
+  idempotency_key: string | null;
+  artifact_key: string;
+  input_bytes: number;
+  segment_count: number;
+  document_count: number;
+  char_count: number;
+  consumed_evaluation_id: string | null;
+};
+
 type EvaluationRow = {
   evaluation_id: string;
   tenant_scope: string;
@@ -92,6 +138,38 @@ async function createEvaluationSchema(env: Env): Promise<void> {
   await env.EVALUATION_DB.prepare(
     `CREATE INDEX IF NOT EXISTS evaluations_tenant_created
        ON evaluations (tenant_scope, created_at)`,
+  ).run();
+  await env.EVALUATION_DB.prepare(
+    `CREATE TABLE IF NOT EXISTS evaluation_input_artifacts (
+      artifact_id TEXT PRIMARY KEY,
+      tenant_scope TEXT NOT NULL,
+      tenant_namespace TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      deleted_at TEXT,
+      bundle_digest TEXT NOT NULL,
+      corpus_digest TEXT NOT NULL,
+      policy_digest TEXT NOT NULL,
+      baseline_digest TEXT NOT NULL,
+      request_digest TEXT,
+      idempotency_key TEXT,
+      artifact_key TEXT NOT NULL,
+      input_bytes INTEGER NOT NULL,
+      segment_count INTEGER NOT NULL,
+      document_count INTEGER NOT NULL,
+      char_count INTEGER NOT NULL,
+      consumed_evaluation_id TEXT
+    )`,
+  ).run();
+  await env.EVALUATION_DB.prepare(
+    `CREATE UNIQUE INDEX IF NOT EXISTS evaluation_input_artifacts_tenant_idempotency
+       ON evaluation_input_artifacts (tenant_scope, idempotency_key)
+       WHERE idempotency_key IS NOT NULL`,
+  ).run();
+  await env.EVALUATION_DB.prepare(
+    `CREATE INDEX IF NOT EXISTS evaluation_input_artifacts_tenant_created
+       ON evaluation_input_artifacts (tenant_scope, created_at)`,
   ).run();
 }
 
@@ -209,6 +287,173 @@ export async function markEvaluationFailed(options: {
     .run();
 }
 
+export async function insertEvaluationInputArtifact(
+  env: Env,
+  artifact: EvaluationInputArtifactRecord,
+): Promise<void> {
+  await ensureEvaluationSchema(env);
+  await env.EVALUATION_DB.prepare(
+    `INSERT INTO evaluation_input_artifacts (
+      artifact_id, tenant_scope, tenant_namespace, status, created_at, expires_at,
+      bundle_digest, corpus_digest, policy_digest, baseline_digest, request_digest,
+      idempotency_key, artifact_key, input_bytes, segment_count, document_count, char_count
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      artifact.artifactId,
+      artifact.tenantScope,
+      artifact.tenantNamespace,
+      artifact.status,
+      artifact.createdAt,
+      artifact.expiresAt,
+      artifact.bundleDigest,
+      artifact.corpusDigest,
+      artifact.policyDigest,
+      artifact.baselineDigest,
+      artifact.requestDigest ?? null,
+      artifact.idempotencyKey ?? null,
+      artifact.artifactKey,
+      artifact.inputBytes,
+      artifact.segmentCount,
+      artifact.documentCount,
+      artifact.charCount,
+    )
+    .run();
+}
+
+export async function getEvaluationInputArtifact(
+  env: Env,
+  tenantScope: string,
+  artifactId: string,
+): Promise<EvaluationInputArtifactRecord | undefined> {
+  await ensureEvaluationSchema(env);
+  const row = await env.EVALUATION_DB.prepare(
+    `SELECT * FROM evaluation_input_artifacts WHERE tenant_scope = ? AND artifact_id = ?`,
+  )
+    .bind(tenantScope, artifactId)
+    .first<EvaluationInputArtifactRow>();
+  return row ? rowToInputArtifact(row) : undefined;
+}
+
+export async function findEvaluationInputArtifactByIdempotency(
+  env: Env,
+  tenantScope: string,
+  idempotencyKey: string,
+): Promise<EvaluationInputArtifactRecord | undefined> {
+  await ensureEvaluationSchema(env);
+  const row = await env.EVALUATION_DB.prepare(
+    `SELECT * FROM evaluation_input_artifacts
+       WHERE tenant_scope = ? AND idempotency_key = ?
+       ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(tenantScope, idempotencyKey)
+    .first<EvaluationInputArtifactRow>();
+  return row ? rowToInputArtifact(row) : undefined;
+}
+
+export async function reserveEvaluationInputArtifact(options: {
+  env: Env;
+  tenantScope: string;
+  artifactId: string;
+  bundleDigest: string;
+  evaluationId: string;
+  nowIso: string;
+}): Promise<boolean> {
+  await ensureEvaluationSchema(options.env);
+  const result = await options.env.EVALUATION_DB.prepare(
+    `UPDATE evaluation_input_artifacts
+       SET status = 'consumed', consumed_evaluation_id = ?
+       WHERE artifact_id = ?
+         AND tenant_scope = ?
+         AND bundle_digest = ?
+         AND status = 'sealed'
+         AND expires_at > ?`,
+  )
+    .bind(
+      options.evaluationId,
+      options.artifactId,
+      options.tenantScope,
+      options.bundleDigest,
+      options.nowIso,
+    )
+    .run();
+  return Number(result.meta.changes ?? 0) === 1;
+}
+
+export async function releaseEvaluationInputArtifactReservation(options: {
+  env: Env;
+  tenantScope: string;
+  artifactId: string;
+  evaluationId: string;
+}): Promise<void> {
+  await ensureEvaluationSchema(options.env);
+  await options.env.EVALUATION_DB.prepare(
+    `UPDATE evaluation_input_artifacts
+       SET status = 'sealed', consumed_evaluation_id = NULL
+       WHERE artifact_id = ?
+         AND tenant_scope = ?
+         AND status = 'consumed'
+         AND consumed_evaluation_id = ?`,
+  )
+    .bind(options.artifactId, options.tenantScope, options.evaluationId)
+    .run();
+}
+
+export async function markEvaluationInputArtifactDeleted(options: {
+  env: Env;
+  artifactId: string;
+  deletedAt: string;
+}): Promise<void> {
+  await ensureEvaluationSchema(options.env);
+  await options.env.EVALUATION_DB.prepare(
+    `UPDATE evaluation_input_artifacts
+       SET status = CASE WHEN status = 'sealed' THEN 'deleted' ELSE status END,
+           deleted_at = ?
+       WHERE artifact_id = ? AND status != 'deleted'`,
+  )
+    .bind(options.deletedAt, options.artifactId)
+    .run();
+}
+
+export async function markEvaluationInputArtifactsDeletedByKeys(options: {
+  env: Env;
+  artifactKeys: string[];
+  deletedAt: string;
+}): Promise<number> {
+  if (options.artifactKeys.length === 0) {
+    return 0;
+  }
+  await ensureEvaluationSchema(options.env);
+  let changed = 0;
+  for (let offset = 0; offset < options.artifactKeys.length; offset += 100) {
+    const batch = options.artifactKeys.slice(offset, offset + 100);
+    const placeholders = batch.map(() => "?").join(", ");
+    const result = await options.env.EVALUATION_DB.prepare(
+      `UPDATE evaluation_input_artifacts
+         SET status = CASE WHEN status = 'sealed' THEN 'deleted' ELSE status END,
+             deleted_at = ?
+         WHERE artifact_key IN (${placeholders}) AND status != 'deleted'`,
+    )
+      .bind(options.deletedAt, ...batch)
+      .run();
+    changed += Number(result.meta.changes ?? 0);
+  }
+  return changed;
+}
+
+export async function deleteExpiredEvaluationInputArtifactRows(
+  env: Env,
+  metadataCutoffIso: string,
+): Promise<number> {
+  await ensureEvaluationSchema(env);
+  const result = await env.EVALUATION_DB.prepare(
+    `DELETE FROM evaluation_input_artifacts WHERE created_at < ?`,
+  )
+    .bind(metadataCutoffIso)
+    .run();
+  return Number(result.meta.changes ?? 0);
+}
+
 export async function putJsonArtifact(
   env: Env,
   key: string,
@@ -269,6 +514,30 @@ function artifactSchema(value: unknown): string {
     return typeof schema === "string" ? schema.slice(0, 256) : "unknown";
   }
   return "unknown";
+}
+
+function rowToInputArtifact(row: EvaluationInputArtifactRow): EvaluationInputArtifactRecord {
+  return {
+    artifactId: row.artifact_id,
+    tenantScope: row.tenant_scope,
+    tenantNamespace: row.tenant_namespace,
+    status: row.status,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    ...(row.deleted_at ? { deletedAt: row.deleted_at } : {}),
+    bundleDigest: row.bundle_digest,
+    corpusDigest: row.corpus_digest,
+    policyDigest: row.policy_digest,
+    baselineDigest: row.baseline_digest,
+    ...(row.request_digest ? { requestDigest: row.request_digest } : {}),
+    ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
+    artifactKey: row.artifact_key,
+    inputBytes: row.input_bytes,
+    segmentCount: row.segment_count,
+    documentCount: row.document_count,
+    charCount: row.char_count,
+    ...(row.consumed_evaluation_id ? { consumedEvaluationId: row.consumed_evaluation_id } : {}),
+  };
 }
 
 function rowToJob(row: EvaluationRow): EvaluationJobRecord {

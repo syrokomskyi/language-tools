@@ -18,6 +18,14 @@ function retentionFixture() {
       uploaded: new Date(now.getTime() - INPUT_ARTIFACT_RETENTION_MS + 1),
     },
     {
+      key: "input/artifacts/inb_old.encrypted.json",
+      uploaded: new Date(now.getTime() - INPUT_ARTIFACT_RETENTION_MS - 1),
+    },
+    {
+      key: "input/artifacts/inb_new.encrypted.json",
+      uploaded: new Date(now.getTime() - INPUT_ARTIFACT_RETENTION_MS + 1),
+    },
+    {
       key: "results/evaluations/old.json",
       uploaded: new Date(now.getTime() - RESULT_ARTIFACT_RETENTION_MS - 1),
     },
@@ -87,18 +95,24 @@ describe("cleanupEvaluationRetention", () => {
     expect(summary).toEqual({
       staleJobsFailed: 7,
       inputArtifactsDeleted: 1,
+      inputBundleArtifactsDeleted: 1,
       chunkResultArtifactsDeleted: 1,
       resultArtifactsDeleted: 1,
       cacheArtifactsDeleted: 1,
       jobRowsDeleted: 7,
+      inputArtifactRowsDeleted: 7,
     });
     expect(fixture.deletedKeys).toEqual([
       ["input/evaluations/old.encrypted.json"],
+      ["input/artifacts/inb_old.encrypted.json"],
       ["results/evaluations/orphaned/chunks/000000.encrypted.json"],
       ["results/evaluations/old.json"],
       ["cache/v1/tenants/old/segments/old.json"],
     ]);
-    expect(fixture.sql.at(-1)).toContain("DELETE FROM evaluations");
-    expect(fixture.params.at(-1)).toEqual(["2025-12-25T00:00:00.000Z", "2025-12-25T00:00:00.000Z"]);
+    expect(fixture.sql.some((query) => query.includes("DELETE FROM evaluations"))).toBe(true);
+    expect(
+      fixture.sql.some((query) => query.includes("DELETE FROM evaluation_input_artifacts")),
+    ).toBe(true);
+    expect(fixture.params.at(-1)).toEqual(["2025-12-25T00:00:00.000Z"]);
   });
 });

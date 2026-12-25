@@ -1,4 +1,8 @@
-import { ensureEvaluationSchema } from "./evaluation-store.js";
+import {
+  deleteExpiredEvaluationInputArtifactRows,
+  ensureEvaluationSchema,
+  markEvaluationInputArtifactsDeletedByKeys,
+} from "./evaluation-store.js";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 export const INPUT_ARTIFACT_RETENTION_MS = DAY_MS;
@@ -8,10 +12,12 @@ export const CACHE_ARTIFACT_RETENTION_MS = 365 * DAY_MS;
 export type EvaluationRetentionCleanupSummary = {
   staleJobsFailed: number;
   inputArtifactsDeleted: number;
+  inputBundleArtifactsDeleted: number;
   chunkResultArtifactsDeleted: number;
   resultArtifactsDeleted: number;
   cacheArtifactsDeleted: number;
   jobRowsDeleted: number;
+  inputArtifactRowsDeleted: number;
 };
 
 export async function cleanupEvaluationRetention(
@@ -34,6 +40,11 @@ export async function cleanupEvaluationRetention(
     "input/evaluations/",
     inputCutoffMs,
   );
+  const inputBundleArtifactsDeleted = await deleteExpiredInputBundleArtifacts(
+    env,
+    inputCutoffMs,
+    now.toISOString(),
+  );
   const chunkResultArtifactsDeleted = await deleteExpiredObjects(
     env,
     "results/evaluations/",
@@ -48,15 +59,51 @@ export async function cleanupEvaluationRetention(
   );
   const cacheArtifactsDeleted = await deleteExpiredObjects(env, "cache/", cacheCutoffMs);
   const jobRowsDeleted = await deleteExpiredJobRows(env, metadataCutoffIso);
+  const inputArtifactRowsDeleted = await deleteExpiredEvaluationInputArtifactRows(
+    env,
+    metadataCutoffIso,
+  );
 
   return {
     staleJobsFailed,
     inputArtifactsDeleted,
+    inputBundleArtifactsDeleted,
     chunkResultArtifactsDeleted,
     resultArtifactsDeleted,
     cacheArtifactsDeleted,
     jobRowsDeleted,
+    inputArtifactRowsDeleted,
   };
+}
+
+async function deleteExpiredInputBundleArtifacts(
+  env: Env,
+  cutoffMs: number,
+  deletedAtIso: string,
+): Promise<number> {
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const listed = await env.EVALUATION_ARTIFACTS.list({
+      prefix: "input/artifacts/",
+      cursor,
+      limit: 1_000,
+    });
+    const keys = listed.objects
+      .filter((object) => object.uploaded.getTime() < cutoffMs)
+      .map((object) => object.key);
+    if (keys.length > 0) {
+      await env.EVALUATION_ARTIFACTS.delete(keys);
+      await markEvaluationInputArtifactsDeletedByKeys({
+        env,
+        artifactKeys: keys,
+        deletedAt: deletedAtIso,
+      });
+      deleted += keys.length;
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  return deleted;
 }
 
 async function failStaleActiveJobs(
