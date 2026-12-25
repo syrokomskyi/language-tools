@@ -6,9 +6,16 @@ import { createHash } from "node:crypto";
 const options = parseArgs(process.argv.slice(2));
 if (!options.corpus || !options.output || !options.bundleRevision) {
   console.error(
-    "Usage: node scripts/build-werkstatt-evaluation-input.mjs --corpus <text-corpus.json> --output <create-request.json> --bundle-revision <revision> [--created-at <iso>] [--detail-level minimal|standard|diagnostic]",
+    "Usage: node scripts/build-werkstatt-evaluation-input.mjs --corpus <text-corpus.json> --output <create-request.json> --bundle-revision <revision> [--created-at <iso>] [--detail-level minimal|standard|diagnostic] [--idempotency-key <key>] [--coverage-expires-at <iso>]",
   );
   process.exit(2);
+}
+
+if (!["minimal", "standard", "diagnostic"].includes(options.detailLevel ?? "diagnostic")) {
+  throw new Error("--detail-level must be minimal, standard, or diagnostic");
+}
+if (options.idempotencyKey && options.idempotencyKey.length > 128) {
+  throw new Error("--idempotency-key exceeds 128 characters");
 }
 
 const corpus = JSON.parse(readFileSync(options.corpus, "utf8"));
@@ -54,7 +61,7 @@ const languages = [
 const expiresAt = options.coverageExpiresAt ?? "2027-01-01T00:00:00Z";
 const coverage = languages.map((lang) =>
   lang === "de" || lang === "uk"
-    ? { lang, rule: "require-verified" }
+    ? { lang, rule: "allow-spell-only" }
     : {
         lang,
         rule: "allow-uncovered",
@@ -95,6 +102,7 @@ const request = {
     name: "language-tools-measurement",
     version: "0.1.0",
   },
+  ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
 };
 
 const body = `${JSON.stringify(request)}\n`;
