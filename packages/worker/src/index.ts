@@ -24,6 +24,7 @@ import {
   readJsonArtifact,
   type EvaluationJobRecord,
 } from "./lib/evaluation-store.js";
+import { mapWithConcurrency } from "./lib/concurrency.js";
 import { landingResponse } from "./lib/landing.js";
 import { disposeRpcValue, withTimeout } from "./lib/rpc.js";
 import {
@@ -199,9 +200,9 @@ async function createEvaluation(options: {
     kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
   });
   try {
-    for (const chunk of preparedInput.chunks) {
+    await mapWithConcurrency(preparedInput.chunks, 8, async (chunk) => {
       await putJsonArtifact(options.env, chunk.descriptor.artifactKey, chunk.envelope);
-    }
+    });
     await putJsonArtifact(options.env, inputArtifactKey, preparedInput.controlEnvelope);
   } catch (error) {
     await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);

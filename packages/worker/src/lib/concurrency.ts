@@ -17,6 +17,12 @@ export async function mapWithConcurrency<T, R>(
       }
     })(),
   );
-  await Promise.all(workers);
+  const settled = await Promise.allSettled(workers);
+  const rejected = settled.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (rejected) {
+    throw rejected.reason;
+  }
   return results;
 }

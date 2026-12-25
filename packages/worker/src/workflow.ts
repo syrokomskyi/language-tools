@@ -16,6 +16,7 @@ import {
   putJsonArtifact,
   readJsonArtifact,
 } from "./lib/evaluation-store.js";
+import { mapWithConcurrency } from "./lib/concurrency.js";
 import { ServiceError } from "./lib/service-error.js";
 
 export type EvaluationWorkflowParams = {
@@ -187,22 +188,19 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
             inputDigest: job.inputDigest,
             kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
           });
-          const chunkResults = [];
-          for (const item of controlMetadata.chunks) {
+          const chunkResults = await mapWithConcurrency(controlMetadata.chunks, 8, async (item) => {
             const encryptedResult = await readJsonArtifact(this.env, item.resultArtifactKey);
             if (!encryptedResult) {
               throw new Error("encrypted chunk result artifact is missing");
             }
-            chunkResults.push(
-              await decryptEvaluationChunkResult({
-                payload: encryptedResult,
-                evaluationId: params.evaluationId,
-                inputDigest: job.inputDigest,
-                chunkIndex: item.index,
-                dekBytes,
-              }),
-            );
-          }
+            return decryptEvaluationChunkResult({
+              payload: encryptedResult,
+              evaluationId: params.evaluationId,
+              inputDigest: job.inputDigest,
+              chunkIndex: item.index,
+              dekBytes,
+            });
+          });
           const evidence = await buildEvaluationEvidence({
             evaluationId: params.evaluationId,
             tenantNamespace: job.tenantNamespace,
