@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   evaluationCreateRequestSchema,
+  EVALUATION_LIMITS,
   type EvaluationCreateRequest,
   type InputBundle,
 } from "@warpgogol/language-tools";
@@ -129,6 +130,58 @@ describe("parseEvaluationCreateRequest", () => {
     expect(() =>
       parseEvaluationCreateRequest(JSON.stringify(validCreateRequest(bundle))),
     ).not.toThrow();
+  });
+
+  it("accepts the raised full-corpus segment boundary", () => {
+    const bundle = validBundle();
+    bundle.corpus.documents = [
+      {
+        documentId: "doc-large",
+        lang: "de",
+        segments: Array.from({ length: EVALUATION_LIMITS.maxSegments }, (_, index) => ({
+          segmentId: `s-${index}`,
+          text: "Das.",
+        })),
+      },
+    ];
+
+    expect(() =>
+      parseEvaluationCreateRequest(JSON.stringify(validCreateRequest(bundle))),
+    ).not.toThrow();
+  });
+
+  it("fails closed above the raised full-corpus segment boundary", () => {
+    const bundle = validBundle();
+    bundle.corpus.documents = [
+      {
+        documentId: "doc-large",
+        lang: "de",
+        segments: Array.from({ length: EVALUATION_LIMITS.maxSegments + 1 }, (_, index) => ({
+          segmentId: `s-${index}`,
+          text: "Das.",
+        })),
+      },
+    ];
+
+    expect(() => parseEvaluationCreateRequest(JSON.stringify(validCreateRequest(bundle)))).toThrow(
+      expect.objectContaining({ status: 413, code: "payload_too_large" }),
+    );
+  });
+
+  it("fails closed above the document-count boundary", () => {
+    const bundle = validBundle();
+    bundle.corpus.documents = Array.from(
+      { length: EVALUATION_LIMITS.maxDocuments + 1 },
+      (_, index) => ({
+        documentId: `doc-${index}`,
+        lang: "de",
+        segments: [{ segmentId: "s-0", text: "Das." }],
+      }),
+    );
+
+    expect(() => parseEvaluationCreateRequest(JSON.stringify(validCreateRequest(bundle)))).toThrow(
+      expect.objectContaining({ status: 413, code: "payload_too_large" }),
+    );
   });
 
   it("rejects requests whose tenant namespace differs from the bundle namespace", () => {

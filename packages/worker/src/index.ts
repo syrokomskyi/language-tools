@@ -10,11 +10,12 @@ import { authenticateServiceConsumer } from "./lib/access.js";
 import { readBoundedJsonText } from "./lib/bounded-body.js";
 import { capabilitiesDocument } from "./lib/capabilities.js";
 import { executeCheck, parseCheckRequest } from "./lib/check.js";
-import { canonicalJson, encryptInputText, sha256Hex } from "./lib/evaluation-crypto.js";
+import { canonicalJson, sha256Hex } from "./lib/evaluation-crypto.js";
+import { prepareEncryptedEvaluationInput } from "./lib/evaluation-chunks.js";
 import { parseEvaluationCreateRequest } from "./lib/evaluation-engine.js";
 import { cleanupEvaluationRetention } from "./lib/evaluation-retention.js";
 import {
-  deleteArtifact,
+  deleteArtifactsByPrefix,
   findEvaluationJobByIdempotency,
   getEvaluationJobById,
   insertEvaluationJob,
@@ -106,6 +107,7 @@ async function routeRequest(
       request: checkRequest,
       accessConsumerId: consumer.accessConsumerId,
       ctx,
+      env,
     });
     return jsonResponse(response);
   }
@@ -184,15 +186,27 @@ async function createEvaluation(options: {
   const evaluationId = `eval_${crypto.randomUUID()}`;
   const inputPlaintext = canonicalJson(options.request.inputBundle);
   const inputDigest = `sha256:${await sha256Hex(inputPlaintext)}`;
-  const inputArtifactKey = `input/evaluations/${evaluationId}.encrypted.json`;
+  const inputPrefix = `input/evaluations/${evaluationId}/`;
+  const resultChunkPrefix = `results/evaluations/${evaluationId}/chunks/`;
+  const inputArtifactKey = `${inputPrefix}control.encrypted.json`;
   const resultArtifactKey = `results/evaluations/${evaluationId}.json`;
-  const envelope = await encryptInputText({
-    plaintext: inputPlaintext,
+  const preparedInput = await prepareEncryptedEvaluationInput({
+    bundle: options.request.inputBundle,
     evaluationId,
     inputDigest,
+    inputChunkKeyPrefix: `${inputPrefix}chunks/`,
+    resultChunkKeyPrefix: resultChunkPrefix,
     kekMaterial: options.env.LANGUAGE_TOOLS_INPUT_KEK,
   });
-  await putJsonArtifact(options.env, inputArtifactKey, envelope);
+  try {
+    for (const chunk of preparedInput.chunks) {
+      await putJsonArtifact(options.env, chunk.descriptor.artifactKey, chunk.envelope);
+    }
+    await putJsonArtifact(options.env, inputArtifactKey, preparedInput.controlEnvelope);
+  } catch (error) {
+    await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
+    throw error;
+  }
   const inputBytes = new TextEncoder().encode(inputPlaintext).byteLength;
   const segmentCount = options.request.inputBundle.corpus.documents.reduce(
     (sum, document) => sum + document.segments.length,
@@ -219,13 +233,13 @@ async function createEvaluation(options: {
   try {
     await insertEvaluationJob(options.env, job);
   } catch (error) {
+    await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
     if (options.request.idempotencyKey) {
       const existing = await findEvaluationJobByIdempotency(
         options.env,
         tenantScope,
         options.request.idempotencyKey,
       );
-      await deleteArtifact(options.env, inputArtifactKey).catch(() => undefined);
       if (existing) {
         if (existing.requestDigest === requestDigest) {
           return {
@@ -262,7 +276,7 @@ async function createEvaluation(options: {
       errorCode: "workflow_unavailable",
       errorMessage: "Evaluation workflow could not be started.",
     }).catch(() => undefined);
-    await deleteArtifact(options.env, inputArtifactKey).catch(() => undefined);
+    await deleteArtifactsByPrefix(options.env, inputPrefix).catch(() => undefined);
     throw serviceError(
       503,
       "workflow_unavailable",
@@ -298,8 +312,7 @@ async function evaluationResult(options: {
   env: Env;
 }): Promise<unknown> {
   const job = await getEvaluationJobById(options.env, options.evaluationId);
-  const scopeConsumer = job?.tenantScope.split("\u001f")[0];
-  if (!job || scopeConsumer !== options.accessConsumerId) {
+  if (!job || job.tenantScope !== `${options.accessConsumerId}\u001f${job.tenantNamespace}`) {
     throw serviceError(404, "not_found", "The requested evaluation does not exist.");
   }
 

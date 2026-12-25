@@ -2,20 +2,27 @@ import {
   CAPABILITY_REVISION,
   EVALUATION_LIMITS,
   evaluationCreateRequestSchema,
-  inputBundleSchema,
+  type EditorialPolicy,
+  type EvaluationCoverageFact,
   type EvaluationCreateRequest,
   type EvaluationEvidence,
-  type EvaluationCoverageFact,
   type EvaluationFinding,
   type InputBundle,
 } from "@warpgogol/language-tools";
 import { capabilityStatusForLanguage } from "./capabilities.js";
-import { analyzeSegment, mapWithConcurrency } from "./check.js";
 import { backendLanguageCode, shapeFindingForDetailLevel } from "./languagetool.js";
+import {
+  evaluationInputControlSchema,
+  type EvaluationChunkResult,
+  type EvaluationInputChunk,
+  type EvaluationInputControl,
+} from "./evaluation-chunks.js";
 import { canonicalJson, sha256Hex } from "./evaluation-crypto.js";
+import { analysisCachePolicyDigest, analyzeSegmentBatch } from "./segment-analysis.js";
 import { serviceError } from "./service-error.js";
 
 const EVALUATION_ANALYSIS_CONCURRENCY = 2;
+const DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT = 16;
 
 export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreateRequest {
   if (!bodyText) {
@@ -111,21 +118,6 @@ export function enforceEvaluationLimits(request: EvaluationCreateRequest): void 
   }
 }
 
-export function parseStoredInputBundle(plaintext: string): InputBundle {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(plaintext);
-  } catch {
-    throw new Error("decrypted input bundle is not valid JSON");
-  }
-  const parsed = inputBundleSchema.safeParse(payload);
-  if (!parsed.success) {
-    throw new Error("decrypted input bundle does not match the typed contract");
-  }
-  enforceCoveragePolicyRules(parsed.data);
-  return parsed.data;
-}
-
 function enforceCoveragePolicyRules(bundle: InputBundle): void {
   const coverageLanguages = new Set<string>();
   bundle.policy.coverage.forEach((rule) => {
@@ -142,27 +134,23 @@ function enforceCoveragePolicyRules(bundle: InputBundle): void {
   });
 }
 
-export async function analyzeEvaluationBundle(options: {
-  evaluationId: string;
-  tenantNamespace: string;
-  accessConsumerId: string;
-  detailLevel: "minimal" | "standard" | "diagnostic";
-  inputDigest: string;
-  bundle: InputBundle;
-  productRevision: string;
+export async function analyzeEvaluationChunk(options: {
+  tenantScope: string;
+  policy: EditorialPolicy;
+  chunk: EvaluationInputChunk;
   ctx: ExecutionContext;
-}): Promise<EvaluationEvidence> {
-  const tenantScope = `${options.accessConsumerId}\u001f${options.tenantNamespace}`;
+  env?: Env;
+}): Promise<EvaluationChunkResult> {
   const coverageFacts: EvaluationCoverageFact[] = [];
-  const coverageViolations: EvaluationEvidence["coverage"]["violations"] = [];
+  const coverageViolations: EvaluationChunkResult["coverageViolations"] = [];
   const analyzable: Array<{
-    document: InputBundle["corpus"]["documents"][number];
-    segment: InputBundle["corpus"]["documents"][number]["segments"][number];
+    document: EvaluationInputChunk["documents"][number];
+    segment: EvaluationInputChunk["documents"][number]["segments"][number];
     effectiveLang: string;
     backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
   }> = [];
 
-  for (const document of options.bundle.corpus.documents) {
+  for (const document of options.chunk.documents) {
     for (const segment of document.segments) {
       const effectiveLang = segment.lang ?? document.lang;
       if (!effectiveLang) {
@@ -184,7 +172,7 @@ export async function analyzeEvaluationBundle(options: {
             }),
       });
       evaluateCoveragePolicy({
-        bundle: options.bundle,
+        policy: options.policy,
         documentId: document.documentId,
         segmentId: segment.segmentId,
         lang: effectiveLang,
@@ -198,30 +186,29 @@ export async function analyzeEvaluationBundle(options: {
     }
   }
 
-  const analyzed = await mapWithConcurrency(
-    analyzable,
-    EVALUATION_ANALYSIS_CONCURRENCY,
-    async (item) => {
-      const result = await analyzeSegment({
-        segment: item.segment,
-        effectiveLang: item.effectiveLang,
-        backendCode: item.backendCode,
-        documentId: item.document.documentId,
-        tenantScope,
-        detailLevel: "standard",
-        ctx: options.ctx,
-      });
-      return { item, result };
-    },
-  );
+  const analyzed = await analyzeSegmentBatch({
+    items: analyzable.map((item) => ({
+      documentId: item.document.documentId,
+      segment: item.segment,
+      effectiveLang: item.effectiveLang,
+      backendCode: item.backendCode,
+    })),
+    tenantScope: options.tenantScope,
+    ctx: options.ctx,
+    concurrency: EVALUATION_ANALYSIS_CONCURRENCY,
+    ...(options.env
+      ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
+      : {}),
+  });
 
   const findings: EvaluationFinding[] = [];
   let suppressedFindings = 0;
-  for (const { item, result } of analyzed) {
-    for (const finding of result.findings) {
+  analyzed.forEach((output, index) => {
+    const item = analyzable[index];
+    for (const finding of output.findings) {
       if (
         isSuppressedByEditorialPolicy({
-          bundle: options.bundle,
+          policy: options.policy,
           documentId: item.document.documentId,
           segment: item.segment,
           lang: item.effectiveLang,
@@ -236,7 +223,51 @@ export async function analyzeEvaluationBundle(options: {
         segmentId: item.segment.segmentId,
         lang: item.effectiveLang,
         ...(item.segment.kind ? { kind: item.segment.kind } : {}),
-        finding: shapeFindingForDetailLevel(finding, options.detailLevel),
+        finding,
+      });
+    }
+  });
+
+  return {
+    schema: "language-tools/evaluation-chunk-result@1",
+    chunkIndex: options.chunk.chunkIndex,
+    coverageFacts,
+    coverageViolations,
+    findings,
+    suppressedFindings,
+    cache: summarizeChunkCache(analyzed, options.env !== undefined),
+  };
+}
+
+export async function buildEvaluationEvidence(options: {
+  evaluationId: string;
+  tenantNamespace: string;
+  detailLevel: "minimal" | "standard" | "diagnostic";
+  inputDigest: string;
+  control: EvaluationInputControl;
+  chunkResults: EvaluationChunkResult[];
+  productRevision: string;
+}): Promise<EvaluationEvidence> {
+  const ordered = [...options.chunkResults].sort(
+    (left, right) => left.chunkIndex - right.chunkIndex,
+  );
+  if (
+    ordered.length !== options.control.chunks.length ||
+    ordered.some((result, index) => result.chunkIndex !== index)
+  ) {
+    throw new Error("evaluation chunk result set is incomplete or out of order");
+  }
+
+  const coverageFacts = ordered.flatMap((result) => result.coverageFacts);
+  const coverageViolations = ordered.flatMap((result) => result.coverageViolations);
+  const findings: EvaluationFinding[] = [];
+  let suppressedFindings = 0;
+  for (const result of ordered) {
+    suppressedFindings += result.suppressedFindings;
+    for (const entry of result.findings) {
+      findings.push({
+        ...entry,
+        finding: shapeFindingForDetailLevel(entry.finding, options.detailLevel),
       });
     }
   }
@@ -245,15 +276,11 @@ export async function analyzeEvaluationBundle(options: {
     throw new Error("evaluation finding volume exceeds the typed evidence limit");
   }
 
-  const baselineDiff = diffBaseline(options.bundle, findings);
+  const baselineDiff = diffBaseline(options.control.baseline, findings);
   const checkedCount = coverageFacts.filter((fact) => fact.checked).length;
   const verdictStatus =
     baselineDiff.new.length === 0 && coverageViolations.length === 0 ? "pass" : "fail-closed";
-  const [corpusDigest, policyDigest, baselineDigest] = await Promise.all([
-    sha256Hex(canonicalJson(options.bundle.corpus)),
-    sha256Hex(canonicalJson(options.bundle.policy)),
-    sha256Hex(canonicalJson(options.bundle.baseline)),
-  ]);
+  const cache = await summarizeEvaluationCache(ordered, options.detailLevel);
 
   return {
     schema: "language-tools/evaluation-evidence@1",
@@ -262,9 +289,9 @@ export async function analyzeEvaluationBundle(options: {
     detailLevel: options.detailLevel,
     inputDigests: {
       bundle: options.inputDigest,
-      corpus: `sha256:${corpusDigest}`,
-      policy: `sha256:${policyDigest}`,
-      baseline: `sha256:${baselineDigest}`,
+      corpus: options.control.inputDigests.corpus,
+      policy: options.control.inputDigests.policy,
+      baseline: options.control.inputDigests.baseline,
     },
     coverage: {
       status:
@@ -291,20 +318,16 @@ export async function analyzeEvaluationBundle(options: {
     semanticDiff: {
       status: "not-requested",
     },
-    cache: {
-      status: "disabled",
-      hits: 0,
-      misses: 0,
-    },
+    cache,
     provenance: {
       backend: "languagetool",
       capabilityRevision: CAPABILITY_REVISION,
       productRevision: options.productRevision,
-      bundleRevision: options.bundle.bundleRevision,
-      corpusSchema: options.bundle.corpus.schema,
-      policySchema: options.bundle.policy.schema,
-      baselineSchema: options.bundle.baseline.schema,
-      editorialRevision: options.bundle.editorial.revision,
+      bundleRevision: options.control.bundleRevision,
+      corpusSchema: options.control.corpusSchema,
+      policySchema: options.control.policy.schema,
+      baselineSchema: options.control.baseline.schema,
+      editorialRevision: options.control.editorial.revision,
     },
     errors: [],
     verdict: {
@@ -319,8 +342,143 @@ export async function analyzeEvaluationBundle(options: {
   };
 }
 
-function evaluateCoveragePolicy(options: {
+export async function analyzeEvaluationBundle(options: {
+  evaluationId: string;
+  tenantNamespace: string;
+  accessConsumerId: string;
+  detailLevel: "minimal" | "standard" | "diagnostic";
+  inputDigest: string;
   bundle: InputBundle;
+  productRevision: string;
+  ctx: ExecutionContext;
+  env?: Env;
+}): Promise<EvaluationEvidence> {
+  const chunk: EvaluationInputChunk = {
+    schema: "language-tools/evaluation-input-chunk@1",
+    chunkIndex: 0,
+    totalChunks: 1,
+    documents: options.bundle.corpus.documents,
+  };
+  const chunkResult = await analyzeEvaluationChunk({
+    tenantScope: `${options.accessConsumerId}\u001f${options.tenantNamespace}`,
+    policy: options.bundle.policy,
+    chunk,
+    ctx: options.ctx,
+    ...(options.env ? { env: options.env } : {}),
+  });
+  const control = await controlForSingleChunkBundle(options.bundle, options.inputDigest);
+  return buildEvaluationEvidence({
+    evaluationId: options.evaluationId,
+    tenantNamespace: options.tenantNamespace,
+    detailLevel: options.detailLevel,
+    inputDigest: options.inputDigest,
+    control,
+    chunkResults: [chunkResult],
+    productRevision: options.productRevision,
+  });
+}
+
+async function controlForSingleChunkBundle(
+  bundle: InputBundle,
+  inputDigest: string,
+): Promise<EvaluationInputControl> {
+  const [corpusDigest, policyDigest, baselineDigest] = await Promise.all([
+    sha256Hex(canonicalJson(bundle.corpus)),
+    sha256Hex(canonicalJson(bundle.policy)),
+    sha256Hex(canonicalJson(bundle.baseline)),
+  ]);
+  const segmentCount = bundle.corpus.documents.reduce(
+    (sum, document) => sum + document.segments.length,
+    0,
+  );
+  const charCount = bundle.corpus.documents.reduce(
+    (sum, document) =>
+      sum + document.segments.reduce((inner, segment) => inner + segment.text.length, 0),
+    0,
+  );
+  return evaluationInputControlSchema.parse({
+    schema: "language-tools/evaluation-input-control@1",
+    bundleRevision: bundle.bundleRevision,
+    tenantNamespace: bundle.tenantNamespace,
+    createdAt: bundle.createdAt,
+    corpusSchema: bundle.corpus.schema,
+    policy: bundle.policy,
+    baseline: bundle.baseline,
+    editorial: bundle.editorial,
+    inputDigests: {
+      bundle: inputDigest,
+      corpus: `sha256:${corpusDigest}`,
+      policy: `sha256:${policyDigest}`,
+      baseline: `sha256:${baselineDigest}`,
+    },
+    counts: {
+      documents: bundle.corpus.documents.length,
+      segments: segmentCount,
+      chars: charCount,
+    },
+    chunks: [
+      {
+        index: 0,
+        artifactKey: "in-memory",
+        resultArtifactKey: "in-memory",
+        digest: `sha256:${"0".repeat(64)}`,
+        documentCount: bundle.corpus.documents.length,
+        segmentCount,
+        charCount,
+      },
+    ],
+  });
+}
+
+function summarizeChunkCache(
+  analyzed: Awaited<ReturnType<typeof analyzeSegmentBatch>>,
+  enabled: boolean,
+): EvaluationChunkResult["cache"] {
+  const artifactIds = [
+    ...new Set(
+      analyzed
+        .map((output) => output.cache.artifactId)
+        .filter((artifactId): artifactId is string => artifactId !== undefined),
+    ),
+  ].sort();
+  return {
+    status: enabled ? "enabled" : "disabled",
+    hits: analyzed.filter((output) => output.cache.status === "hit").length,
+    misses: analyzed.filter((output) => output.cache.status === "miss").length,
+    writeFailures: analyzed.filter((output) => output.cache.writeFailed).length,
+    invalidArtifacts: analyzed.filter((output) => output.cache.invalidArtifact).length,
+    lookupFailures: analyzed.filter((output) => output.cache.lookupFailed).length,
+    artifactIds,
+  };
+}
+
+async function summarizeEvaluationCache(
+  ordered: EvaluationChunkResult[],
+  detailLevel: "minimal" | "standard" | "diagnostic",
+): Promise<EvaluationEvidence["cache"]> {
+  const artifactIds = [...new Set(ordered.flatMap((result) => result.cache.artifactIds))].sort();
+  const enabled = ordered.some((result) => result.cache.status === "enabled");
+  return {
+    status: enabled ? "enabled" : "disabled",
+    hits: ordered.reduce((sum, result) => sum + result.cache.hits, 0),
+    misses: ordered.reduce((sum, result) => sum + result.cache.misses, 0),
+    writeFailures: ordered.reduce((sum, result) => sum + result.cache.writeFailures, 0),
+    invalidArtifacts: ordered.reduce((sum, result) => sum + result.cache.invalidArtifacts, 0),
+    lookupFailures: ordered.reduce((sum, result) => sum + result.cache.lookupFailures, 0),
+    ...(enabled ? { artifactDigest: `sha256:${await sha256Hex(canonicalJson(artifactIds))}` } : {}),
+    ...(detailLevel === "diagnostic" && enabled
+      ? {
+          artifactIds: artifactIds.slice(0, DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT),
+          ...(artifactIds.length > DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT
+            ? { artifactIdsTruncated: true }
+            : {}),
+        }
+      : {}),
+  };
+}
+
+function evaluateCoveragePolicy(options: {
+  policy: EditorialPolicy;
   documentId: string;
   segmentId: string;
   lang: string;
@@ -328,7 +486,7 @@ function evaluateCoveragePolicy(options: {
   checked: boolean;
   violations: EvaluationEvidence["coverage"]["violations"];
 }): void {
-  const rule = options.bundle.policy.coverage.find((entry) => entry.lang === options.lang);
+  const rule = options.policy.coverage.find((entry) => entry.lang === options.lang);
   if (!rule) {
     options.violations.push({
       segmentId: options.segmentId,
@@ -389,9 +547,9 @@ function evaluateCoveragePolicy(options: {
 }
 
 function isSuppressedByEditorialPolicy(options: {
-  bundle: InputBundle;
+  policy: EditorialPolicy;
   documentId: string;
-  segment: InputBundle["corpus"]["documents"][number]["segments"][number];
+  segment: EvaluationInputChunk["documents"][number]["segments"][number];
   lang: string;
   finding: EvaluationFinding["finding"];
 }): boolean {
@@ -402,10 +560,10 @@ function isSuppressedByEditorialPolicy(options: {
     ruleId: options.finding.rule.id,
   };
   return (
-    options.bundle.policy.disabledRules.some(
+    options.policy.disabledRules.some(
       (entry) => entry.ruleId === options.finding.rule.id && scopeMatches(entry.scope, scopeInput),
     ) ||
-    options.bundle.policy.allowTerms.some(
+    options.policy.allowTerms.some(
       (entry) =>
         entry.term === options.finding.matchedText && scopeMatches(entry.scope, scopeInput),
     )
@@ -452,10 +610,10 @@ function globMatches(pattern: string, value: string): boolean {
 }
 
 function diffBaseline(
-  bundle: InputBundle,
+  baseline: InputBundle["baseline"],
   findings: EvaluationFinding[],
 ): { new: string[]; matched: string[]; stale: string[] } {
-  const baselineFingerprints = new Set(bundle.baseline.entries.map((entry) => entry.fingerprint));
+  const baselineFingerprints = new Set(baseline.entries.map((entry) => entry.fingerprint));
   const findingFingerprints = new Set(findings.map((entry) => entry.finding.fingerprint));
   return {
     new: [...findingFingerprints].filter((fingerprint) => !baselineFingerprints.has(fingerprint)),

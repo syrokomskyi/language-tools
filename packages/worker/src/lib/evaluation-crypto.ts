@@ -1,11 +1,11 @@
 const ENVELOPE_SCHEMA = "language-tools/encrypted-input@1";
 const KEY_WRAP_AAD = "language-tools/input-key-wrap@1";
-const PAYLOAD_AAD_SCHEMA = "language-tools/input-payload-aad@1";
-const KEK_VERSION = "v1";
+const EPHEMERAL_PAYLOAD_AAD_SCHEMA = "language-tools/ephemeral-payload-aad@1";
+const KEY_VERSION = "v1";
 
 export type EncryptedInputEnvelope = {
   schema: typeof ENVELOPE_SCHEMA;
-  kekVersion: typeof KEK_VERSION;
+  kekVersion: typeof KEY_VERSION;
   keyWrap: {
     nonce: string;
     wrappedDek: string;
@@ -15,6 +15,19 @@ export type EncryptedInputEnvelope = {
     ciphertext: string;
   };
 };
+
+export type WrappedInputKey = {
+  nonce: string;
+  wrappedDek: string;
+};
+
+export type EncryptedPayload = {
+  schema: "language-tools/encrypted-payload@1";
+  nonce: string;
+  ciphertext: string;
+};
+
+export type EvaluationPayloadPurpose = "input-control" | "input-chunk" | "chunk-result";
 
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalize(value));
@@ -40,17 +53,43 @@ export async function sha256Hex(value: string | Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function encryptInputText(options: {
-  plaintext: string;
-  evaluationId: string;
-  inputDigest: string;
-  kekMaterial: string;
-}): Promise<EncryptedInputEnvelope> {
-  const kek = await importKek(options.kekMaterial);
+export function parseVersionedKeyBytes(material: string, keyName: string): Uint8Array<ArrayBuffer> {
+  const [version, encoded] = material.split(".", 2);
+  if (version !== KEY_VERSION || !encoded) {
+    throw new Error(`${keyName} must use versioned v1.<base64> material`);
+  }
+  const bytes = base64ToBytes(encoded);
+  if (bytes.byteLength !== 32) {
+    throw new Error(`${keyName} must decode to 32 bytes`);
+  }
+  return bytes;
+}
+
+export async function hmacSha256Hex(
+  keyBytes: Uint8Array<ArrayBuffer>,
+  value: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(value) as BufferSource,
+  );
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function createWrappedInputKey(kekMaterial: string): Promise<{
+  dekBytes: Uint8Array<ArrayBuffer>;
+  keyWrap: WrappedInputKey;
+}> {
+  const kek = await importKek(kekMaterial);
   const dekBytes = crypto.getRandomValues(new Uint8Array(32));
-  const dek = await crypto.subtle.importKey("raw", dekBytes, { name: "AES-GCM" }, false, [
-    "encrypt",
-  ]);
   const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
   const wrappedDek = new Uint8Array(
     await crypto.subtle.encrypt(
@@ -63,104 +102,112 @@ export async function encryptInputText(options: {
       dekBytes,
     ),
   );
+  return {
+    dekBytes,
+    keyWrap: {
+      nonce: bytesToBase64(wrapNonce),
+      wrappedDek: bytesToBase64(wrappedDek),
+    },
+  };
+}
 
-  const payloadNonce = crypto.getRandomValues(new Uint8Array(12));
+export async function unwrapInputKey(options: {
+  keyWrap: WrappedInputKey;
+  kekMaterial: string;
+}): Promise<Uint8Array<ArrayBuffer>> {
+  const kek = await importKek(options.kekMaterial);
+  return new Uint8Array(
+    await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: base64ToBytes(options.keyWrap.nonce),
+        additionalData: new TextEncoder().encode(KEY_WRAP_AAD),
+      },
+      kek,
+      base64ToBytes(options.keyWrap.wrappedDek),
+    ),
+  );
+}
+
+export function evaluationPayloadAad(options: {
+  purpose: EvaluationPayloadPurpose;
+  evaluationId: string;
+  inputDigest: string;
+  chunkIndex?: number;
+}): string {
+  return [
+    EPHEMERAL_PAYLOAD_AAD_SCHEMA,
+    options.purpose,
+    options.evaluationId,
+    options.inputDigest,
+    options.chunkIndex === undefined ? "-" : String(options.chunkIndex),
+  ].join("\u001f");
+}
+
+export async function encryptPayloadWithDek(options: {
+  plaintext: string;
+  dekBytes: Uint8Array<ArrayBuffer>;
+  aad: string;
+}): Promise<EncryptedPayload> {
+  const dek = await crypto.subtle.importKey("raw", options.dekBytes, { name: "AES-GCM" }, false, [
+    "encrypt",
+  ]);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
       {
         name: "AES-GCM",
-        iv: payloadNonce,
-        additionalData: new TextEncoder().encode(
-          payloadAad(options.evaluationId, options.inputDigest),
-        ),
+        iv: nonce,
+        additionalData: new TextEncoder().encode(options.aad),
       },
       dek,
       new TextEncoder().encode(options.plaintext),
     ),
   );
-
   return {
-    schema: ENVELOPE_SCHEMA,
-    kekVersion: KEK_VERSION,
-    keyWrap: {
-      nonce: bytesToBase64(wrapNonce),
-      wrappedDek: bytesToBase64(wrappedDek),
-    },
-    payload: {
-      nonce: bytesToBase64(payloadNonce),
-      ciphertext: bytesToBase64(ciphertext),
-    },
+    schema: "language-tools/encrypted-payload@1",
+    nonce: bytesToBase64(nonce),
+    ciphertext: bytesToBase64(ciphertext),
   };
 }
 
-export async function decryptInputText(options: {
-  envelope: unknown;
-  evaluationId: string;
-  inputDigest: string;
-  kekMaterial: string;
+export async function decryptPayloadWithDek(options: {
+  payload: unknown;
+  dekBytes: Uint8Array<ArrayBuffer>;
+  aad: string;
 }): Promise<string> {
-  const envelope = parseEnvelope(options.envelope);
-  const kek = await importKek(options.kekMaterial);
-  const wrappedDek = base64ToBytes(envelope.keyWrap.wrappedDek);
-  const wrapNonce = base64ToBytes(envelope.keyWrap.nonce);
-  const dekBytes = new Uint8Array(
-    await crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: wrapNonce,
-        additionalData: new TextEncoder().encode(KEY_WRAP_AAD),
-      },
-      kek,
-      wrappedDek,
-    ),
-  );
-  const dek = await crypto.subtle.importKey("raw", dekBytes, { name: "AES-GCM" }, false, [
+  const payload = parseEncryptedPayload(options.payload);
+  const dek = await crypto.subtle.importKey("raw", options.dekBytes, { name: "AES-GCM" }, false, [
     "decrypt",
   ]);
   const plaintext = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",
-      iv: base64ToBytes(envelope.payload.nonce),
-      additionalData: new TextEncoder().encode(
-        payloadAad(options.evaluationId, options.inputDigest),
-      ),
+      iv: base64ToBytes(payload.nonce),
+      additionalData: new TextEncoder().encode(options.aad),
     },
     dek,
-    base64ToBytes(envelope.payload.ciphertext),
+    base64ToBytes(payload.ciphertext),
   );
   return new TextDecoder().decode(plaintext);
 }
 
-function parseEnvelope(value: unknown): EncryptedInputEnvelope {
-  const envelope = value as Partial<EncryptedInputEnvelope> | undefined;
+function parseEncryptedPayload(value: unknown): EncryptedPayload {
+  const payload = value as Partial<EncryptedPayload> | undefined;
   if (
-    !envelope ||
-    envelope.schema !== ENVELOPE_SCHEMA ||
-    envelope.kekVersion !== KEK_VERSION ||
-    typeof envelope.keyWrap?.nonce !== "string" ||
-    typeof envelope.keyWrap.wrappedDek !== "string" ||
-    typeof envelope.payload?.nonce !== "string" ||
-    typeof envelope.payload.ciphertext !== "string"
+    !payload ||
+    payload.schema !== "language-tools/encrypted-payload@1" ||
+    typeof payload.nonce !== "string" ||
+    typeof payload.ciphertext !== "string"
   ) {
-    throw new Error("encrypted input envelope is invalid or unsupported");
+    throw new Error("encrypted payload envelope is invalid or unsupported");
   }
-  return envelope as EncryptedInputEnvelope;
+  return payload as EncryptedPayload;
 }
 
 async function importKek(material: string): Promise<CryptoKey> {
-  const [version, encoded] = material.split(".", 2);
-  if (version !== KEK_VERSION || !encoded) {
-    throw new Error("input KEK must use versioned v1.<base64> material");
-  }
-  const bytes = base64ToBytes(encoded);
-  if (bytes.byteLength !== 32) {
-    throw new Error("input KEK must decode to 32 bytes");
-  }
+  const bytes = parseVersionedKeyBytes(material, "input KEK");
   return crypto.subtle.importKey("raw", bytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
-
-function payloadAad(evaluationId: string, inputDigest: string): string {
-  return [PAYLOAD_AAD_SCHEMA, evaluationId, inputDigest].join("\u001f");
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {

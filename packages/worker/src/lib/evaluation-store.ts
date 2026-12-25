@@ -244,6 +244,25 @@ export async function deleteArtifact(env: Env, key: string): Promise<void> {
   await env.EVALUATION_ARTIFACTS.delete(key);
 }
 
+export async function deleteArtifactsByPrefix(env: Env, prefix: string): Promise<number> {
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const listed = await env.EVALUATION_ARTIFACTS.list({
+      prefix,
+      cursor,
+      limit: 1_000,
+    });
+    const keys = listed.objects.map((object) => object.key);
+    if (keys.length > 0) {
+      await env.EVALUATION_ARTIFACTS.delete(keys);
+      deleted += keys.length;
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  return deleted;
+}
+
 function artifactSchema(value: unknown): string {
   if (value && typeof value === "object" && "schema" in value) {
     const schema = (value as { schema?: unknown }).schema;
