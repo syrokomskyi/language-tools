@@ -38,7 +38,7 @@ function validVersionedKey(value) {
 }
 
 function secretLine(existing, name) {
-  return existing.match(new RegExp(`^${name}=(\S+)\s*$`, "m"));
+  return existing.match(new RegExp(String.raw`^${name}=(\S+)\s*$`, "m"));
 }
 
 function ensureLocalWorkerSecrets() {
