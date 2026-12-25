@@ -1,6 +1,6 @@
 # Next steps
 
-The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`; cache/chunked execution evidence is in `docs/evidence/evaluation-cache-2026-12-25.md`; representative full-corpus cold/warm measurement evidence is in `docs/evidence/representative-corpus-measurement-2026-12-25.md`; artifact/reference input-transport evidence is in `docs/evidence/artifact-input-bundles-2026-12-25.md`; backend-aware admission/serialization evidence is in `docs/evidence/backend-admission-2026-12-25.md`.
+The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`; cache/chunked execution evidence is in `docs/evidence/evaluation-cache-2026-12-25.md`; representative full-corpus cold/warm measurement evidence is in `docs/evidence/representative-corpus-measurement-2026-12-25.md`; artifact/reference input-transport evidence is in `docs/evidence/artifact-input-bundles-2026-12-25.md`; backend-aware admission/serialization evidence is in `docs/evidence/backend-admission-2026-12-25.md`; retention deletion-efficacy evidence is in `docs/evidence/retention-efficacy-2026-12-25.md`.
 
 Phase 1 isolated-dev status:
 
@@ -21,11 +21,11 @@ Completed since the isolated-dev platform kernel:
 - initial marginal usage arithmetic is recorded in the representative measurement evidence: approximately `$0.2369` cold versus `$0.0110` warm per similar full evaluation before allowances/taxes/rounding/shared usage, with container usage dominating cold cost and R2 operations dominating warm cost;
 - encrypted one-shot artifact/reference input bundles are implemented, typed in the public contract/client, verified end-to-end locally and in isolated dev, and measured against the representative corpus shape; synchronous chunk fan-out is no longer part of evaluation-create acceptance;
 - initial backend-aware admission controls are implemented and verified in isolated dev: asynchronous evaluations are serialized through the deployed Workflow concurrency limit, creation is bounded by atomic tenant/global inflight caps, exact idempotent replay bypasses admission pressure, rejected artifact reservations are released, interactive checks remain fail-fast typed `429` under backend saturation, evaluation backend calls use bounded transient-saturation retry, and active queued evaluation inputs are protected from expiry cleanup;
-- the retention cron emitted a non-interfering zero-delete control event during the cold run, but this is not yet deletion efficacy proof.
+- retention deletion efficacy is now proven locally and in isolated dev with controlled genuinely expired fixtures: ephemeral input objects, one-shot input artifacts, chunk-result objects, expired metadata rows, and (in fresh local accelerated state) result/cache objects are deleted by scheduled cleanup; isolated dev was restored to the normal daily cron/default retention afterwards.
 
 Immediate next work:
 
-1. prove retention deletion efficacy with an expired controlled fixture and extend remote failure-injection/failure-path evidence;
+1. extend remote failure-injection/failure-path evidence, including retry-path privacy;
 2. decide whether runtime D1 schema bootstrap is sufficient for the next dev iteration or replace it with explicit migration files/provisioning before broader use;
 3. decide whether chunk scheduling should become queue-aware to reduce cold fixed-pair idle time; cold utilization was 82.29%, while warm utilization was 95.53%;
 4. decide whether cache-access optimization should raise lookup concurrency, change cache granularity/indexing, or both; warm evaluation avoids backend work but still performs about 18.2k distinct key/chunk cache reads and remains R2-operation bound;
