@@ -1,32 +1,37 @@
 # Next steps
 
-The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`.
+The current product state and verification commands are in `README.md`. Point-in-time local evidence is in `docs/evidence/platform-kernel-2026-12-24.md`; isolated-dev remote evidence is in `docs/evidence/remote-dev-2026-12-24.md`; first async evidence is in `docs/evidence/async-evaluations-2026-12-25.md`; cache/chunked execution evidence is in `docs/evidence/evaluation-cache-2026-12-25.md`; representative full-corpus cold/warm measurement evidence is in `docs/evidence/representative-corpus-measurement-2026-12-25.md`.
 
 Phase 1 isolated-dev status:
 
 - Access service token/policy/application are provisioned for `dev.language.warpgogol.com`;
 - the dev Worker, Durable Object, Container application, custom hostname, and Cloudflare-managed DNS record are deployed;
-- public `/`, protected unauthenticated `/v1`, authenticated health/capabilities, a real remote `/v1/check`, normal system-resolution access, standby-to-warm transition, and one historical post-hardening scale-to-zero transition are verified;
-- first remote cold-start, warm latency, bounded-concurrency, workload-memory/CPU, provisioned-allocation, marginal-cost-input, Workers Observability, and rollback smoke evidence are recorded, but they remain small diagnostic samples rather than production measurements.
+- public `/`, protected unauthenticated `/v1`, authenticated health/capabilities, a real remote `/v1/check`, normal system-resolution access, standby-to-warm transition, and repeated scale-to-zero transitions are verified;
+- remote cold-start, warm latency, bounded-concurrency, workload-memory/CPU, provisioned-allocation, marginal-cost-input, Workers Observability, and rollback smoke evidence are recorded, with the usual small-sample limitations where applicable.
 
 Completed since the isolated-dev platform kernel:
 
 - representative Werkstatt corpus measurement established that segment-atomic caching is economically critical;
 - the separate version-marker gap was closed as unnecessary for authenticated rollback verification because `/v1/health` already exposes `CF_VERSION_METADATA` as `productRevision` without starting the backend;
-- the first bounded async-evaluation slice is implemented and verified in isolated dev, including encrypted ephemeral inputs, Workflow execution, D1 metadata, R2 evidence, editorial/baseline/coverage logic, idempotency, exact consumer-scoped lookup checks, and scheduled retention cleanup;
-- one post-async scale-to-zero observation stopped the container approximately 453 seconds after backend activity, consistent with the earlier five-minute-plus-eviction measurement;
+- the bounded async-evaluation slice is implemented and verified in isolated dev, including encrypted ephemeral inputs, Workflow execution, D1 metadata, R2 evidence, editorial/baseline/coverage logic, idempotency, exact consumer-scoped lookup checks, and scheduled retention cleanup;
 - tenant-scoped encrypted segment-atomic cache artifacts, immutable write-once artifact keys, cache-policy revision binding, explicit invalid/write/lookup-failure evidence, chunked async execution, and parallel artifact fan-out are implemented and verified locally and in isolated dev;
-- a reproducible Werkstatt evidence-input builder established that the latest `warpgogol-r000083` corpus fits the current typed v1 evaluation caps: 113 documents, 28,340 segments, 846,789 characters, and approximately 4.84 MiB of create-request JSON.
+- the latest `warpgogol-r000083` representative corpus was measured end-to-end in isolated dev: 113 documents, 28,340 segments, 846,789 characters, 222 chunks, and approximately 4.84 MiB of create-request JSON;
+- cold full-corpus evaluation succeeded in 56m 32s server time with 3,163 findings, exactly modeled cache counters (`20,189 hits / 7,892 misses`), zero cache write/invalid/lookup failures, exact ephemeral artifact cleanup, and scale-to-zero after the run;
+- warm full-corpus evaluation succeeded in 8m 5.665s server time with all 28,081 analyzed segments served from cache, zero backend Durable Object/container usage, exact cold/warm semantic-evidence equality for the measured revision, and matching verdict/finding/coverage counts;
+- initial marginal usage arithmetic is recorded in the representative measurement evidence: approximately `$0.2369` cold versus `$0.0110` warm per similar full evaluation before allowances/taxes/rounding/shared usage, with container usage dominating cold cost and R2 operations dominating warm cost;
+- the retention cron emitted a non-interfering zero-delete control event during the cold run, but this is not yet deletion efficacy proof.
 
 Immediate next work:
 
-1. observe or deliberately trigger the retention cleanup path in isolated dev and record operational evidence;
+1. prove retention deletion efficacy with an expired controlled fixture and extend remote failure-injection/failure-path evidence;
 2. decide whether runtime D1 schema bootstrap is sufficient for the next dev iteration or replace it with explicit migration files/provisioning before broader use;
-3. run representative Werkstatt-shaped async corpus measurements and derive production numeric capacity/rate/cost thresholds, including Worker CPU-time, Workflow, D1/R2, and Durable Object cost modeling;
-4. decide whether async backend queueing or chunk scheduling should keep all four container vCPUs busy through tail chunks; the custom four-vCPU shape is selected because it improved comparable cold analysis throughput by about 1.7x without increasing memory/disk allocation;
-5. make the operational observability privacy/access/retention decision, including client IP/network metadata;
-6. design the Werkstatt input-bundle adapter and baseline re-key migration path without mutating Werkstatt in this product session;
-7. decide whether cross-chunk duplicate grouping or another cache-access optimization is needed: the representative corpus has about 7.9k global exact unique segment keys but about 18.4k per-chunk cache lookups because duplicates recur across chunk boundaries.
+3. design backend-aware admission/queueing/rate controls before production: one cold full evaluation already uses all four backend lanes, while the Workflow class concurrency limit is two and interactive `/v1/check` shares the same backend;
+4. decide whether chunk scheduling should become queue-aware to reduce cold fixed-pair idle time; cold utilization was 82.29%, while warm utilization was 95.53%;
+5. design artifact/reference input bundles before repeated large production use; synchronous encrypted input fan-out cost about 21.5–21.8 seconds of create acceptance for the representative corpus;
+6. decide whether cache-access optimization should raise lookup concurrency, change cache granularity/indexing, or both; warm evaluation avoids backend work but still performs about 18.2k distinct key/chunk cache reads and remains R2-operation bound;
+7. make the operational observability privacy/access/retention decision, including client IP/network metadata and failure-path plaintext audit;
+8. design the Werkstatt input-bundle adapter and baseline re-key migration path without mutating Werkstatt in this product session;
+9. use the representative measurement evidence to choose production capacity/rate/cost thresholds and only then consider a separate explicit production approval.
 
 Do not follow the original generic Forge bootstrap instructions in this repository; the product is already governed as a managed product from the Warpgogol business control plane.
 

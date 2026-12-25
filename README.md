@@ -25,6 +25,7 @@ Implemented in the current isolated-dev slice:
 - idempotent asynchronous creation, exact consumer-scoped evaluation lookup checks, and scheduled input/evidence retention cleanup;
 - chunked asynchronous execution for corpora up to the typed v1 evaluation caps;
 - tenant-scoped encrypted segment-atomic cache artifacts with immutable write-once R2 keys, HMAC-scoped cache identity, AEAD-protected findings, and cache hit/miss/write/invalid-artifact evidence;
+- representative isolated-dev full-corpus cold/warm asynchronous measurements over 28,340 segments, including exact cold-cache scheduling counters, exact cold/warm semantic-evidence equality for the measured revision, warm zero-container/non-wake evidence, artifact cleanup verification, and marginal usage/cost arithmetic;
 - segment-atomic mixed-language analysis for `uk`, `de`, and `ru`;
 - explicit unsupported-language coverage facts, currently including honest `uz` non-coverage;
 - closed detail levels `minimal`, `standard`, and `diagnostic`;
@@ -38,11 +39,11 @@ Implemented in the current isolated-dev slice:
 Not implemented yet:
 
 - artifact/reference input bundles;
+- backend-aware admission, queueing, and rate controls for concurrent full evaluations plus interactive checks;
 - semantic release diffing;
 - production Access application/service-token provisioning;
 - production Worker/Container/DNS deployment;
 - production numeric capacity/rate/cost thresholds and a production rollback runbook;
-- Worker CPU-time and Durable Object duration cost modeling;
 - a full operational observability privacy/access/retention audit;
 - public golden corpus and private conformance evidence;
 - final numeric limit selection from measured corpus/platform behavior.
@@ -100,7 +101,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, and `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence and remaining gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, and `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence and remaining gaps.
 
 Container evidence build:
 
@@ -138,7 +139,7 @@ node scripts/run-evaluation-measurement.mjs \
   --timeout-minutes 240
 ```
 
-Use a distinct measurement tenant namespace when a cold-cache measurement must not reuse cache artifacts populated by earlier samples; repeat the same input against that same tenant for the warm-cache measurement. The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. It does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
+Use a distinct measurement tenant namespace when a cold-cache measurement must not reuse cache artifacts populated by earlier samples. For the warm-cache measurement, repeat the same corpus/policy/baseline/input bundle against that same tenant but generate a distinct idempotency key; reusing the cold key would intentionally replay the already-created evaluation instead of measuring a second execution. The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. It does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
 
