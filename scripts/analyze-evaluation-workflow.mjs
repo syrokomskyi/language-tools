@@ -457,31 +457,51 @@ function analyzeContainerInstances(applicationId, execution) {
     location: instance.location?.name,
     configuration: instance.configuration,
   }));
-  const startedAtValues = rows
+  const firstChunkStartMs = Date.parse(execution.firstStart);
+  const lastChunkEndMs = Date.parse(execution.lastEnd);
+  const evaluationWindowMs = 10 * 60 * 1000;
+  const overlappingRows = rows.filter((row) => {
+    const startedMs = Date.parse(row.startedAt ?? "");
+    if (!Number.isFinite(startedMs) || !Number.isFinite(lastChunkEndMs)) {
+      return false;
+    }
+    const endedMs =
+      row.state === "stopped" ? Date.parse(row.stateUpdatedAt ?? "") : Number.POSITIVE_INFINITY;
+    return (
+      startedMs <= lastChunkEndMs + evaluationWindowMs &&
+      (!Number.isFinite(endedMs) || endedMs >= firstChunkStartMs - evaluationWindowMs)
+    );
+  });
+  const measuredInstances = overlappingRows.length > 0 ? overlappingRows : rows;
+  const latestMeasuredInstance = [...measuredInstances].sort((left, right) =>
+    (left.startedAt ?? "").localeCompare(right.startedAt ?? ""),
+  )[measuredInstances.length - 1];
+  const lastStoppedAt =
+    latestMeasuredInstance?.state === "stopped" ? latestMeasuredInstance.stateUpdatedAt : undefined;
+  const startedAtValues = measuredInstances
     .map((row) => row.startedAt)
     .filter(Boolean)
     .sort();
-  const stoppedAtValues = rows
-    .filter((row) => row.state === "stopped" && row.stateUpdatedAt)
-    .map((row) => row.stateUpdatedAt)
-    .sort();
-  const lastStoppedAt = stoppedAtValues[stoppedAtValues.length - 1];
-  const lastChunkEndMs = Date.parse(execution.lastEnd);
   return {
     applicationId,
     capturedAt: new Date().toISOString(),
     instanceCount: rows.length,
-    activeCount: rows.filter((row) => row.state !== "stopped" && row.state !== "failed").length,
-    stoppedCount: rows.filter((row) => row.state === "stopped").length,
-    failedCount: rows.filter((row) => row.state === "failed").length,
+    measuredInstanceCount: measuredInstances.length,
+    activeCount: measuredInstances.filter(
+      (row) => row.state !== "stopped" && row.state !== "failed",
+    ).length,
+    stoppedCount: measuredInstances.filter((row) => row.state === "stopped").length,
+    failedCount: measuredInstances.filter((row) => row.state === "failed").length,
     firstStartedAt: startedAtValues[0],
     lastStoppedAt,
+    scaleDownState: latestMeasuredInstance?.state,
     approximateScaleDownSecondsAfterLastChunkStep:
       lastStoppedAt && Number.isFinite(lastChunkEndMs)
         ? round((Date.parse(lastStoppedAt) - lastChunkEndMs) / 1000)
         : undefined,
-    note: "Instance stateUpdatedAt is the control-plane lifecycle timestamp. For a stopped instance it is used as the approximate scale-to-zero time; this is not minute-granular billing telemetry.",
+    note: "Instance stateUpdatedAt is the control-plane lifecycle timestamp. For a stopped instance overlapping the chunk execution window it is used as the approximate scale-to-zero time; this is not minute-granular billing telemetry.",
     instances: rows,
+    measuredInstances,
   };
 }
 
