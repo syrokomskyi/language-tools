@@ -290,7 +290,7 @@ export async function analyzeSegmentBatch(options: {
         started: number;
       }
     | undefined;
-  if (options.cachePack) {
+  if (options.cachePack && groupValues.length > 0) {
     chunkPackDescriptor = await describeChunkCacheKey({
       input: options.cachePack,
       tenantScope: options.tenantScope,
