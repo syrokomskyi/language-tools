@@ -22,6 +22,7 @@
     "image:build": "node scripts/container-build.mjs",
     "measure": "pnpm --filter @warpgogol/language-tools-measure start",
     "provision:dev": "node scripts/provision-dev.mjs",
+    "provision:prod": "node scripts/provision-prod.mjs",
     "probe:retention-efficacy": "node scripts/probe-retention-efficacy.mjs",
     "probe:failure-injection-privacy": "node scripts/probe-failure-injection-privacy.mjs"
   },
