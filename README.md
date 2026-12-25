@@ -23,20 +23,21 @@ Implemented in the current isolated-dev slice:
 - encrypted ephemeral evaluation input artifacts, D1 lifecycle metadata, Workflow execution, and application-immutable R2 evidence artifacts;
 - editorial policy suppression, coverage policy enforcement, baseline diffing, deterministic digests, tenant-scoped finding fingerprints, and fail-closed mechanical verdicts;
 - idempotent asynchronous creation, exact consumer-scoped evaluation lookup checks, and scheduled input/evidence retention cleanup;
+- chunked asynchronous execution for corpora up to the typed v1 evaluation caps;
+- tenant-scoped encrypted segment-atomic cache artifacts with immutable write-once R2 keys, HMAC-scoped cache identity, AEAD-protected findings, and cache hit/miss/write/invalid-artifact evidence;
 - segment-atomic mixed-language analysis for `uk`, `de`, and `ru`;
 - explicit unsupported-language coverage facts, currently including honest `uz` non-coverage;
 - closed detail levels `minimal`, `standard`, and `diagnostic`;
 - zero-retention sync processing and exact matched substrings bounded to 256 Unicode code points in findings;
 - Cloudflare Access service-token authentication with manual `Cf-Access-Jwt-Assertion` validation when configured;
-- scale-to-zero-oriented container coordination with bounded concurrency, typed Durable Object RPC, readiness/provenance probes, and repeated isolated-dev scale-down observations including one after the async slice;
+- scale-to-zero-oriented container coordination with bounded concurrency, typed Durable Object RPC, readiness/provenance probes, a custom four-vCPU container shape, and repeated isolated-dev scale-down observations including post-async and post-cache measurements;
 - deterministic build inputs for the LanguageTool upstream commit and container base-image digests;
 - applied isolated-dev Access service token/policy/application, Worker/Container deployment, and custom-hostname evidence for `dev.language.warpgogol.com`;
 - initial isolated-dev memory/CPU/allocation/cost-input telemetry, Workers Observability smoke evidence, historical scale-to-zero evidence, and rollback smoke evidence.
 
 Not implemented yet:
 
-- tenant-scoped cache artifacts;
-- chunked/full-corpus asynchronous execution and artifact/reference input bundles;
+- artifact/reference input bundles;
 - semantic release diffing;
 - production Access application/service-token provisioning;
 - production Worker/Container/DNS deployment;
@@ -86,7 +87,7 @@ Access is simulated locally through the `access.dev` configuration with a servic
 
 Without those values, JWT-bearing requests fail closed as `access_misconfigured`.
 
-Asynchronous evaluations additionally require the `LANGUAGE_TOOLS_INPUT_KEK` runtime secret. Local development materializes a random v1 key in gitignored `packages/worker/.dev.vars` with mode `0600` when no valid key is already supplied; the value is never printed. Isolated-dev provisioning generates or reuses `artifacts/provisioning/dev-worker-secrets.env` with mode `0600` and uploads it through `cf deploy --secrets-file`; both secret files are gitignored and must never be committed. Rotating or losing a key while encrypted inputs are still active can make those inputs undecryptable, so rotation must be deliberate even though input artifacts are short-lived.
+Asynchronous evaluations additionally require the `LANGUAGE_TOOLS_INPUT_KEK` runtime secret, and cached analysis requires `LANGUAGE_TOOLS_CACHE_KEY`. Local development materializes random v1 keys in gitignored `packages/worker/.dev.vars` with mode `0600` when no valid keys are already supplied; values are never printed. Isolated-dev provisioning generates or reuses `artifacts/provisioning/dev-worker-secrets.env` with mode `0600` and uploads it through `cf deploy --secrets-file`; both secret files are gitignored and must never be committed. Rotating or losing the input KEK while encrypted inputs are still active can make those inputs undecryptable. Rotating the cache key deliberately re-keys the tenant/content HMAC namespace and the derived cache-encryption key, so existing cache artifacts become unreachable rather than being rewritten.
 
 ## Verification
 
@@ -99,7 +100,7 @@ pnpm deploy:dry-run
 pnpm provision:dev
 ```
 
-`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, and `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence and remaining gaps.
+`pnpm provision:dev` is safe by default: it only renders and validates the dev provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, and `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence and remaining gaps.
 
 Container evidence build:
 
@@ -113,6 +114,15 @@ Measurement harness:
 
 ```sh
 pnpm measure -- --base-url http://localhost:5173 --iterations 20 --concurrency 1 --observe-local-container
+```
+
+A representative evaluation-create body can be built locally from read-only Werkstatt text-corpus evidence without mutating Werkstatt:
+
+```sh
+node scripts/build-werkstatt-evaluation-input.mjs \
+  --corpus /path/to/text-corpus.json \
+  --output artifacts/measurements/evaluation-create.json \
+  --bundle-revision <measurement-revision>
 ```
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
