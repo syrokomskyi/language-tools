@@ -122,8 +122,22 @@ A representative evaluation-create body can be built locally from read-only Werk
 node scripts/build-werkstatt-evaluation-input.mjs \
   --corpus /path/to/text-corpus.json \
   --output artifacts/measurements/evaluation-create.json \
-  --bundle-revision <measurement-revision>
+  --bundle-revision <measurement-revision> \
+  --detail-level minimal \
+  --idempotency-key <measurement-key>
 ```
+
+A validated evaluation-create body can be submitted and polled without writing another plaintext final-evidence copy locally:
+
+```sh
+node scripts/run-evaluation-measurement.mjs \
+  --base-url https://dev.language.warpgogol.com \
+  --input artifacts/measurements/evaluation-create.json \
+  --output artifacts/measurements/evaluation-measurement-summary.json \
+  --timeout-minutes 240
+```
+
+The runner validates the typed create schema before submission, uses `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` or the gitignored isolated-dev token artifact, never prints Access or worker secrets, and writes a mode-`0600` aggregate summary artifact with timings, cache counters, coverage counts, finding counts by language/rule, and error metadata. It does not write the raw final evidence artifact locally; the immutable remote evidence reference remains the authoritative detailed record. Running it creates a real asynchronous evaluation and can consume container/backend resources.
 
 Use the actual port printed by `pnpm dev`; for example, after `pnpm dev -- --port 8788 --host 127.0.0.1`, the base URL is `http://127.0.0.1:8788`.
 
