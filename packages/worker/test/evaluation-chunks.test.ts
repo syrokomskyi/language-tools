@@ -346,5 +346,28 @@ describe("cached evaluation chunk analysis", () => {
     expect(chunkKeys).toHaveLength(1);
     const packDigest = /\/chunks\/([a-f0-9]{64})\.json$/.exec(chunkKeys[0])?.[1];
     expect(second.cache.artifactIds).toEqual([`sha256:${packDigest}`]);
+
+    const mutatedChunk = structuredClone(chunk);
+    mutatedChunk.documents[0].segments[0].text = `${mutatedChunk.documents[0].segments[0].text} geändert.`;
+    const third = await analyzeEvaluationChunk({
+      tenantScope: "service-token.access\u001fwarpgogol",
+      policy: bundle.policy,
+      chunk: mutatedChunk,
+      ctx,
+      env,
+    });
+    const fourth = await analyzeEvaluationChunk({
+      tenantScope: "service-token.access\u001fwarpgogol",
+      policy: bundle.policy,
+      chunk: mutatedChunk,
+      ctx,
+      env,
+    });
+
+    expect(upstreamCalls).toHaveLength(2);
+    expect(third.cache).toMatchObject({ status: "enabled", misses: 1, hits: 0 });
+    expect(fourth.cache).toMatchObject({ status: "enabled", misses: 0, hits: 1 });
+    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(2);
+    expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(2);
   });
 });
