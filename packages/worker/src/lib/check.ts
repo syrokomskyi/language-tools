@@ -20,6 +20,7 @@ import {
 import { serviceError } from "./service-error.js";
 
 const WORKER_ANALYSIS_CONCURRENCY = 2;
+const WORKER_CACHE_LOOKUP_CONCURRENCY = 6;
 
 export { mapWithConcurrency } from "./concurrency.js";
 
@@ -115,6 +116,7 @@ export async function executeCheck(options: {
     tenantScope,
     ctx: options.ctx,
     concurrency: WORKER_ANALYSIS_CONCURRENCY,
+    cacheConcurrency: WORKER_CACHE_LOOKUP_CONCURRENCY,
     ...(options.env
       ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
       : {}),

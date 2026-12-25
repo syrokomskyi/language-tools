@@ -29,6 +29,9 @@ export default defineConfig(({ mode }) => {
       triggers: [triggers.scheduled({ schedule: "17 3 * * *" })],
       workersDev: false,
       previewUrls: false,
+      limits: {
+        subrequests: 200_000,
+      },
       env: {
         CF_VERSION_METADATA: bindings.versionMetadata(),
         EVALUATION_DB: bindings.d1({

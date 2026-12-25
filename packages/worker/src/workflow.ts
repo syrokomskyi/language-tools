@@ -22,6 +22,8 @@ export type EvaluationWorkflowParams = {
   evaluationId: string;
 };
 
+const CHUNK_STEP_PARALLELISM = 2;
+
 type ChunkWorkItem = {
   index: number;
   artifactKey: string;
@@ -88,67 +90,76 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
         cacheHits: number;
         cacheMisses: number;
       }> = [];
-      for (const item of controlMetadata.chunks) {
-        const outcome = await step.do(
-          `analyze-input-chunk-${String(item.index).padStart(6, "0")}`,
-          {
-            retries: {
-              limit: 2,
-              delay: "10 seconds",
-              backoff: "exponential",
-            },
-            timeout: "15 minutes",
-          },
-          async () => {
-            const job = await getEvaluationJobById(this.env, params.evaluationId);
-            if (!job) {
-              throw new Error("evaluation job metadata is missing");
-            }
-            const controlEnvelope = await readJsonArtifact(this.env, job.inputArtifactKey);
-            if (!controlEnvelope) {
-              throw new Error("encrypted input control artifact is missing");
-            }
-            const { control } = await decryptEvaluationInputControl({
-              envelope: controlEnvelope,
-              evaluationId: params.evaluationId,
-              inputDigest: job.inputDigest,
-              kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
-            });
-            const envelope = await readJsonArtifact(this.env, item.artifactKey);
-            if (!envelope) {
-              throw new Error("encrypted input chunk artifact is missing");
-            }
-            const { chunk, dekBytes } = await decryptEvaluationInputChunk({
-              envelope,
-              evaluationId: params.evaluationId,
-              inputDigest: job.inputDigest,
-              chunkIndex: item.index,
-              kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
-            });
-            const result = await analyzeEvaluationChunk({
-              tenantScope: job.tenantScope,
-              policy: control.policy,
-              chunk,
-              ctx: this.ctx,
-              env: this.env,
-            });
-            const encryptedResult = await encryptEvaluationChunkResult({
-              result,
-              evaluationId: params.evaluationId,
-              inputDigest: job.inputDigest,
-              chunkIndex: item.index,
-              dekBytes,
-            });
-            await putJsonArtifact(this.env, item.resultArtifactKey, encryptedResult);
-            return {
-              chunkIndex: item.index,
-              findings: result.findings.length,
-              cacheHits: result.cache.hits,
-              cacheMisses: result.cache.misses,
-            };
-          },
+      for (
+        let batchStart = 0;
+        batchStart < controlMetadata.chunks.length;
+        batchStart += CHUNK_STEP_PARALLELISM
+      ) {
+        const batch = controlMetadata.chunks.slice(batchStart, batchStart + CHUNK_STEP_PARALLELISM);
+        const batchOutcomes = await Promise.all(
+          batch.map((item) =>
+            step.do(
+              `analyze-input-chunk-${String(item.index).padStart(6, "0")}`,
+              {
+                retries: {
+                  limit: 2,
+                  delay: "10 seconds",
+                  backoff: "exponential",
+                },
+                timeout: "15 minutes",
+              },
+              async () => {
+                const job = await getEvaluationJobById(this.env, params.evaluationId);
+                if (!job) {
+                  throw new Error("evaluation job metadata is missing");
+                }
+                const controlEnvelope = await readJsonArtifact(this.env, job.inputArtifactKey);
+                if (!controlEnvelope) {
+                  throw new Error("encrypted input control artifact is missing");
+                }
+                const { control } = await decryptEvaluationInputControl({
+                  envelope: controlEnvelope,
+                  evaluationId: params.evaluationId,
+                  inputDigest: job.inputDigest,
+                  kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+                });
+                const envelope = await readJsonArtifact(this.env, item.artifactKey);
+                if (!envelope) {
+                  throw new Error("encrypted input chunk artifact is missing");
+                }
+                const { chunk, dekBytes } = await decryptEvaluationInputChunk({
+                  envelope,
+                  evaluationId: params.evaluationId,
+                  inputDigest: job.inputDigest,
+                  chunkIndex: item.index,
+                  kekMaterial: this.env.LANGUAGE_TOOLS_INPUT_KEK,
+                });
+                const result = await analyzeEvaluationChunk({
+                  tenantScope: job.tenantScope,
+                  policy: control.policy,
+                  chunk,
+                  ctx: this.ctx,
+                  env: this.env,
+                });
+                const encryptedResult = await encryptEvaluationChunkResult({
+                  result,
+                  evaluationId: params.evaluationId,
+                  inputDigest: job.inputDigest,
+                  chunkIndex: item.index,
+                  dekBytes,
+                });
+                await putJsonArtifact(this.env, item.resultArtifactKey, encryptedResult);
+                return {
+                  chunkIndex: item.index,
+                  findings: result.findings.length,
+                  cacheHits: result.cache.hits,
+                  cacheMisses: result.cache.misses,
+                };
+              },
+            ),
+          ),
         );
-        chunkOutcomes.push(outcome);
+        chunkOutcomes.push(...batchOutcomes);
       }
 
       const analysis = await step.do(

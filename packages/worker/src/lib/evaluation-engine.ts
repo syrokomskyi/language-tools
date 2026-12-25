@@ -22,6 +22,7 @@ import { analysisCachePolicyDigest, analyzeSegmentBatch } from "./segment-analys
 import { serviceError } from "./service-error.js";
 
 const EVALUATION_ANALYSIS_CONCURRENCY = 2;
+const EVALUATION_CACHE_LOOKUP_CONCURRENCY = 6;
 const DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT = 16;
 
 export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreateRequest {
@@ -196,6 +197,7 @@ export async function analyzeEvaluationChunk(options: {
     tenantScope: options.tenantScope,
     ctx: options.ctx,
     concurrency: EVALUATION_ANALYSIS_CONCURRENCY,
+    cacheConcurrency: EVALUATION_CACHE_LOOKUP_CONCURRENCY,
     ...(options.env
       ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
       : {}),
