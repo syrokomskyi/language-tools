@@ -97,7 +97,7 @@ async function cacheEnv() {
     EVALUATION_ARTIFACTS: bucket,
     LANGUAGE_TOOLS_CACHE_KEY: cacheKey,
   } as unknown as Env;
-  return { env, objects, policyDigest: await syncCachePolicyDigest() };
+  return { env, objects, bucket, policyDigest: await syncCachePolicyDigest() };
 }
 
 describe("segment-atomic analysis cache", () => {
@@ -214,5 +214,92 @@ describe("segment-atomic analysis cache", () => {
     expect(result[0].cache.status).toBe("miss");
     expect(result[0].cache.invalidArtifact).toBe(true);
     expect(result[0].cache.writeFailed).toBe(true);
+  });
+
+  it("re-keys cache artifacts when cache key material rotates", async () => {
+    const { env, objects, bucket, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+    });
+    const rotatedEnv = {
+      EVALUATION_ARTIFACTS: bucket,
+      LANGUAGE_TOOLS_CACHE_KEY: "v1.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+    } as unknown as Env;
+
+    await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env: rotatedEnv,
+      cachePolicyDigest: policyDigest,
+    });
+
+    expect(upstreamCalls).toHaveLength(2);
+    expect(objects.size).toBe(2);
+    expect(new Set(objects.keys()).size).toBe(2);
+  });
+
+  it("rejects copied or tampered cache ciphertext instead of trusting artifact bytes", async () => {
+    const { env, objects, policyDigest } = await cacheEnv();
+    const { ctx, upstreamCalls } = mockContext();
+    const textB = "das ist ein zweiter Test.";
+    await analyzeSegmentBatch({
+      items: [input("s1")],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+    });
+    await analyzeSegmentBatch({
+      items: [input("s2", textB)],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+    });
+    expect(upstreamCalls).toHaveLength(2);
+    const [keyA, keyB] = objects.keys();
+    const objectA = objects.get(keyA);
+    const objectB = objects.get(keyB);
+    expect(objectA).toBeDefined();
+    expect(objectB).toBeDefined();
+
+    objects.set(keyB, { text: objectA!.text });
+    const copied = await analyzeSegmentBatch({
+      items: [input("s3", textB)],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+    });
+    expect(copied[0].cache.invalidArtifact).toBe(true);
+    expect(upstreamCalls).toHaveLength(3);
+
+    const tamperedOuter = JSON.parse(objectB!.text) as {
+      analysis: { encryptedFindings: { ciphertext: string } };
+    };
+    const ciphertext = tamperedOuter.analysis.encryptedFindings.ciphertext;
+    tamperedOuter.analysis.encryptedFindings.ciphertext = `${ciphertext.slice(0, -1)}${ciphertext.endsWith("A") ? "B" : "A"}`;
+    objects.set(keyB, { text: JSON.stringify(tamperedOuter) });
+    const tampered = await analyzeSegmentBatch({
+      items: [input("s4", textB)],
+      tenantScope: "service-token.accesswarpgogol",
+      ctx,
+      concurrency: 1,
+      env,
+      cachePolicyDigest: policyDigest,
+    });
+    expect(tampered[0].cache.invalidArtifact).toBe(true);
+    expect(upstreamCalls).toHaveLength(4);
   });
 });
