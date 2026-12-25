@@ -582,7 +582,8 @@ function analyzeArtifactLifecycle({
   const summarize = (objects) => ({
     objectCount: objects.length,
     bytes: objects.reduce((sum, object) => sum + (object.size ?? 0), 0),
-    keys: objects.slice(0, 8).map((object) => object.key),
+    keysSha256: `sha256:${sha256Hex(JSON.stringify(objects.map((object) => object.key).sort()))}`,
+    keyNames: "omitted",
   });
   return {
     bucketName,
