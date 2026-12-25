@@ -13,13 +13,16 @@ const { CAPABILITY_REVISION, LanguageToolsClient, capabilitiesResponseSchema } =
 const SEGMENT_CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
 const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@1";
 
-const options = parseArgs(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const options = parseArgs(rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs);
 if (!options.bucketName || !options.output) {
-  console.error(
-    "Usage: node scripts/probe-cache-orphan-lifecycle.mjs --bucket-name <bucket> --output <report.json> " +
-      "[--base-url <url>] [--token-env <path>] [--fixture-tenant-digest <64-hex>] [--cleanup-fixture]",
-  );
-  process.exit(2);
+  if (!options.cleanupFixture) {
+    console.error(
+      "Usage: node scripts/probe-cache-orphan-lifecycle.mjs --bucket-name <bucket> --output <report.json> " +
+        "[--base-url <url>] [--token-env <path>] [--fixture-tenant-digest <64-hex>] [--audit-only] [--cleanup-fixture]",
+    );
+    process.exit(2);
+  }
 }
 
 const tenantDigest =
@@ -91,7 +94,7 @@ for (const fixture of fixtures) {
 
 if (options.cleanupFixture) {
   const currentKey = objectKey(fixtures[0]);
-  await cf(["r2", "objects", "delete", currentKey, "--bucket-name", options.bucketName]);
+  await cf(["r2", "objects", "delete", currentKey, "--bucket-name", options.bucketName, "--force"]);
   console.log(JSON.stringify({ cleanedFixtureKey: currentKey }, null, 2));
   process.exit(0);
 }
@@ -116,26 +119,28 @@ if (options.baseUrl) {
   capabilityRevision = capabilities.capabilityRevision;
 }
 
-const tempDir = await mkdtemp(join(tmpdir(), "lt-cache-orphan-"));
-try {
-  for (const fixture of fixtures) {
-    const bodyPath = join(tempDir, `${fixture.id}.json`);
-    await writeFile(bodyPath, fixture.body, "utf8");
-    await cf([
-      "r2",
-      "objects",
-      "put",
-      objectKey(fixture),
-      "--bucket-name",
-      options.bucketName,
-      "--content-type",
-      "application/json; charset=utf-8",
-      "--file",
-      bodyPath,
-    ]);
+if (!options.auditOnly) {
+  const tempDir = await mkdtemp(join(tmpdir(), "lt-cache-orphan-"));
+  try {
+    for (const fixture of fixtures) {
+      const bodyPath = join(tempDir, `${fixture.id}.json`);
+      await writeFile(bodyPath, fixture.body, "utf8");
+      await cf([
+        "r2",
+        "objects",
+        "put",
+        objectKey(fixture),
+        "--bucket-name",
+        options.bucketName,
+        "--content-type",
+        "application/json; charset=utf-8",
+        "--file",
+        bodyPath,
+      ]);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
-} finally {
-  await rm(tempDir, { recursive: true, force: true });
 }
 
 const before = await auditFixture();
@@ -262,12 +267,17 @@ function root() {
 
 function parseArgs(args) {
   const values = new Map();
+  const booleanFlags = new Set(["audit-only", "cleanup-fixture"]);
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (!arg.startsWith("--")) {
       continue;
     }
     const name = arg.slice(2).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    if (booleanFlags.has(arg.slice(2))) {
+      values.set(name, true);
+      continue;
+    }
     const next = args[index + 1];
     if (next === undefined || next.startsWith("--")) {
       throw new Error(`--${name} requires a value`);
