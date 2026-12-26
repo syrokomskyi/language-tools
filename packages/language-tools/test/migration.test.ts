@@ -184,6 +184,9 @@ describe("shadow reconciliation contracts", () => {
     };
 
     expect(migrationExceptionLedgerSchema.parse(ledger).exceptions).toHaveLength(1);
+    const duplicate = structuredClone(ledger);
+    duplicate.exceptions.push(exception);
+    expect(migrationExceptionLedgerSchema.safeParse(duplicate).success).toBe(false);
     const backwards = structuredClone(ledger);
     backwards.exceptions[0].expiresAt = "2026-12-25T00:00:00.000Z";
     expect(migrationExceptionLedgerSchema.safeParse(backwards).success).toBe(false);

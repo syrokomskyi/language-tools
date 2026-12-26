@@ -185,17 +185,31 @@ export const migrationExceptionSchema = z
     }
   });
 
-export const migrationExceptionLedgerSchema = z.strictObject({
-  schema: z.literal("language-tools/migration-exception-ledger@1"),
-  generatedAt: z.string().datetime(),
-  subject: shadowReconciliationSubjectSchema,
-  inputs: z.array(migrationArtifactReferenceSchema).min(1).max(16),
-  policy: z.strictObject({
-    status: z.enum(["measurement-proposal", "operator-approved"]),
-    note: z.string().min(1).max(1024).optional(),
-  }),
-  exceptions: z.array(migrationExceptionSchema).max(20_000),
-});
+export const migrationExceptionLedgerSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/migration-exception-ledger@1"),
+    generatedAt: z.string().datetime(),
+    subject: shadowReconciliationSubjectSchema,
+    inputs: z.array(migrationArtifactReferenceSchema).min(1).max(16),
+    policy: z.strictObject({
+      status: z.enum(["measurement-proposal", "operator-approved"]),
+      note: z.string().min(1).max(1024).optional(),
+    }),
+    exceptions: z.array(migrationExceptionSchema).max(20_000),
+  })
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.exceptions.forEach((entry, index) => {
+      if (seen.has(entry.exceptionId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["exceptions", index, "exceptionId"],
+          message: "exceptionId must be unique within a migration exception ledger",
+        });
+      }
+      seen.add(entry.exceptionId);
+    });
+  });
 
 export type ShadowDiffClass = z.infer<typeof shadowDiffClassSchema>;
 export type MigrationArtifactReference = z.infer<typeof migrationArtifactReferenceSchema>;
