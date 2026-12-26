@@ -61,3 +61,27 @@ const created = await client.createEvaluation({
 Input artifacts are encrypted at rest, expire after one day, and are single-use. Replaying the same evaluation creation with the same idempotency key returns the original evaluation; deliberately reusing a consumed artifact for a different evaluation fails closed. Create a fresh artifact for each intentionally new evaluation.
 
 Do not hard-code service-token secrets. Store them in the consumer's secret manager or a local, access-controlled environment file.
+
+## Canonical digests and migration evidence
+
+Consumers that construct or migrate immutable input bundles can use the package helpers rather than reimplementing product digest semantics:
+
+```ts
+import {
+  computeFindingFingerprint,
+  sha256Hex,
+  summarizeEvaluationInputBundle,
+} from "@warpgogol/language-tools";
+
+const summary = await summarizeEvaluationInputBundle(inputBundle);
+// summary.digests.bundle is the canonical digest that artifact upload returns.
+```
+
+`canonicalJson`, `sha256Hex`, `inputBundleCounts`, `summarizeEvaluationInputBundle`, and `computeFindingFingerprint` are exported contract helpers. Finding fingerprints remain tenant-scoped: callers must use the same logical tenant scope that the service derives for their Access consumer and tenant namespace.
+
+The package also carries versioned plaintext-minimized migration evidence schemas:
+
+- `language-tools/shadow-reconciliation-report@1` classifies shadow differences as `identical`, `expected-semantic-diff`, `unexplained-diff`, or `coverage-delta`;
+- `language-tools/migration-exception-ledger@1` records non-mechanical migration exceptions with owner, evidence references, expiry, and review cadence.
+
+These schemas are migration/evidence contracts, not permission to bypass editorial or operator acceptance. Ambiguous legacy baseline identity must enter the exception ledger rather than being silently rewritten.
