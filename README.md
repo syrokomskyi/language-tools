@@ -42,6 +42,7 @@ Implemented in the current product slice, with most behavioral evidence still is
 - applied isolated-dev Access service token/policy/application, Worker/Container deployment, and custom-hostname evidence for `dev.language.warpgogol.com`;
 - initial isolated-dev memory/CPU/allocation/cost-input telemetry, Workers Observability smoke evidence, historical scale-to-zero evidence, and rollback smoke evidence;
 - deployed production Access/Worker/Container/R2/D1/Workflow infrastructure behind `language.warpgogol.com`; this is infrastructure-only evidence from an older build, not current-source refresh, production-traffic validation, or consumer cutover;
+- initial public source and typed-package publication: `@warpgogol/language-tools@0.1.0` was published from exact `develop` commit `047f9534614cdf91101f4751e9dd785d65d53807` with annotated tag `v0.1.0`; this is registry/source availability only, not consumer cutover;
 - bounded public-golden and private conformance evidence for the implemented contract behavior.
 
 Not implemented or not decided yet:

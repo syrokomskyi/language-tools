@@ -1,6 +1,6 @@
 # Release and publication doctrine
 
-Status: operator-approved pre-publication doctrine for the current semver `0.x` line. The typed package is not published yet at the time this document is introduced.
+Status: operator-approved doctrine for the current semver `0.x` line. The initial public version `0.1.0` is published; its exact traceability evidence is `docs/evidence/publication-0.1.0-2026-12-26.md`.
 
 ## Source-of-truth branches
 
@@ -23,7 +23,7 @@ Every publication must satisfy all of the following:
 6. The generated tarball is inspected before `npm publish`.
 7. The published version, source commit, tag, tarball integrity, and publication time are recorded in product evidence.
 
-The initial intended public version is `0.1.0`, matching the package version at the time this doctrine is introduced. A version already present in `package.json` is not, by itself, evidence that the version was published.
+The initial public version was `0.1.0`. A version already present in `package.json` is not, by itself, evidence that the version was published.
 
 ## Semver `0.x` expectations
 
