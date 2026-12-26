@@ -184,6 +184,11 @@ export const capabilitiesResponseSchema = z.object({
     digest: sha256DigestSchema,
     inputs: capabilityCompositionSchema,
   }),
+  interactiveMetering: z.strictObject({
+    revision: z.string().min(1),
+    enforcement: z.literal("measurement-only"),
+    metadataRetentionDays: z.number().int().positive(),
+  }),
   languages: z.array(capabilityLanguageSchema),
 });
 

@@ -1,5 +1,7 @@
 import {
   CAPABILITY_REVISION,
+  INTERACTIVE_CHECK_METERING_RETENTION_MS,
+  INTERACTIVE_CHECK_METERING_REVISION,
   LANGUAGETOOL_SERVER_VERSION,
   capabilityCompositionForRevision,
   capabilityMatrixEntry,
@@ -22,6 +24,11 @@ export async function capabilitiesDocument(): Promise<CapabilitiesResponse> {
     capabilityComposition: {
       digest: await computeCapabilityCompositionDigest(inputs),
       inputs,
+    },
+    interactiveMetering: {
+      revision: INTERACTIVE_CHECK_METERING_REVISION,
+      enforcement: "measurement-only" as const,
+      metadataRetentionDays: INTERACTIVE_CHECK_METERING_RETENTION_MS / (24 * 60 * 60 * 1_000),
     },
     languages: inputs.analysis.capabilityMatrix.languages.map(capabilityLanguage),
   };
