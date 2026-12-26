@@ -28,7 +28,8 @@
     "probe:conformance": "node scripts/probe-conformance.mjs",
     "probe:private-conformance": "node scripts/probe-private-conformance.mjs",
     "probe:cache-orphan-lifecycle": "node scripts/probe-cache-orphan-lifecycle.mjs",
-    "probe:production-controls": "node scripts/probe-production-controls.mjs"
+    "probe:production-controls": "node scripts/probe-production-controls.mjs",
+    "probe:observability-privacy": "node scripts/probe-observability-privacy.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.3",
