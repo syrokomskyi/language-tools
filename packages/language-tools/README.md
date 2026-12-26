@@ -6,6 +6,10 @@ Typed TypeScript client and public contract schemas for Warpgogol Language Tools
 
 The package contains no Cloudflare account credentials and no backend implementation. Runtime access is authenticated by Cloudflare Access service tokens.
 
+## Semver `0.x` compatibility and upgrades
+
+This is a `0.x` package. Minor releases may contain breaking contract or client behavior changes before `1.0`; patch releases are intended for backward-compatible fixes but should still be reviewed. Pin deliberately, upgrade through the consumer's own contract/shadow tests, and inspect the release diff or migration notes when present. Do not assume that additive schema fields guarantee compatibility with strict consumer-side validation.
+
 ## Install
 
 ```sh
@@ -18,7 +22,7 @@ pnpm add @warpgogol/language-tools
 import { LanguageToolsClient } from "@warpgogol/language-tools";
 
 const client = new LanguageToolsClient({
-  baseUrl: "https://dev.language.warpgogol.com",
+  baseUrl: process.env.LANGUAGE_TOOLS_BASE_URL ?? "https://language.warpgogol.com",
   auth: {
     clientId: process.env.CF_ACCESS_CLIENT_ID!,
     clientSecret: process.env.CF_ACCESS_CLIENT_SECRET!,
@@ -34,6 +38,12 @@ const result = await client.check({
   segments: [{ segmentId: "opaque-segment-id", text: "Das ist ein Beispiel." }],
 });
 ```
+
+## Production-control and error metadata
+
+`capabilities()` returns the service's machine-readable `productionControls` disclosure. The initial baseline includes asynchronous evaluation admission caps, backend concurrency/burst/cadence/circuit controls, and response/evidence byte caps. Interactive `/v1/check` usage/cost metering is measurement-only; numeric interactive frequency and cost `429` enforcement is explicitly disclosed as `not-configured`.
+
+Failed API calls throw `LanguageToolsApiError` with typed `code`, `retryable`, and optional `details` metadata. For `429 rate_limited` responses, inspect `details.limit`, `details.scope` where present, `details.retryAfterMs`, and `details.policyRevision` instead of inferring policy from the status code or message. For `413 payload_too_large`, inspect `details.limit`, `details.max`, and `details.actual`; do not retry the same oversized output in a loop.
 
 ## Large asynchronous input bundles
 
@@ -84,4 +94,4 @@ The package also carries versioned plaintext-minimized migration evidence schema
 - `language-tools/shadow-reconciliation-report@1` classifies shadow differences as `identical`, `expected-semantic-diff`, `unexplained-diff`, or `coverage-delta`;
 - `language-tools/migration-exception-ledger@1` records non-mechanical migration exceptions with owner, evidence references, expiry, and review cadence.
 
-These schemas are migration/evidence contracts, not permission to bypass editorial or operator acceptance. Ambiguous legacy baseline identity must enter the exception ledger rather than being silently rewritten.
+These schemas are migration/evidence contracts, not permission to bypass editorial or operator acceptance. They also do not implement semantic release diffing: runtime evaluation evidence may still report `semanticDiff.status: "not-requested"` until that separate product lane exists. Ambiguous legacy baseline identity must enter the exception ledger rather than being silently rewritten.
