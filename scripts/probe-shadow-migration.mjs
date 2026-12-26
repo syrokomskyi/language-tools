@@ -837,6 +837,19 @@ function buildDiffEntries(options) {
       });
       continue;
     }
+    const positionalIdentityUnresolved = options.legacyModel.positionalBaselineExactKeys.has(
+      record.positionalKey,
+    );
+    if (positionalIdentityUnresolved) {
+      entries.push({
+        ...common,
+        class: "unexplained-diff",
+        classification: "legacy-positional-identity-unresolved",
+        reason:
+          "The finding has a legacy positional baseline candidate, but that identity is ambiguous and was not mechanically re-keyed.",
+      });
+      continue;
+    }
     const documentedClass = DOCUMENTED_NEW_FINDING_CLASSES[finding.rule.id];
     if (documentedClass) {
       entries.push({
@@ -847,18 +860,11 @@ function buildDiffEntries(options) {
           "The new finding is explained by a documented LanguageTool 6.8 or segment-atomic semantic difference and requires operator acceptance.",
       });
     } else {
-      const positionalIdentityUnresolved = options.legacyModel.positionalBaselineExactKeys.has(
-        record.positionalKey,
-      );
       entries.push({
         ...common,
         class: "unexplained-diff",
-        classification: positionalIdentityUnresolved
-          ? "legacy-positional-identity-unresolved"
-          : "unclassified-new-finding",
-        reason: positionalIdentityUnresolved
-          ? "The finding has a legacy positional baseline candidate, but that identity is ambiguous and was not mechanically re-keyed."
-          : "The shadow evaluation produced a new finding without an approved explanation.",
+        classification: "unclassified-new-finding",
+        reason: "The shadow evaluation produced a new finding without an approved explanation.",
       });
     }
   }
