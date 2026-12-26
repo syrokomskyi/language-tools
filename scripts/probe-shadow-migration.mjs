@@ -79,6 +79,11 @@ const configBytes = await readFile(configPath);
 const createRequest = evaluationCreateRequestSchema.parse(
   JSON.parse(createRequestBytes.toString("utf8")),
 );
+if (!createRequest.inputBundle) {
+  throw new Error(
+    "shadow migration probe requires an evaluation create request with inline inputBundle",
+  );
+}
 const evidence = evaluationEvidenceSchema.parse(JSON.parse(evidenceBytes.toString("utf8")));
 const legacyBaseline = parseYaml(baselineBytes.toString("utf8"));
 const legacyConfig = parseYaml(configBytes.toString("utf8"));
@@ -365,6 +370,13 @@ function validateLegacyBaseline(value) {
         throw new Error(`legacy baseline entry ${index} is missing string field ${field}`);
       }
     }
+    for (const field of ["route", "lang", "path", "ruleId", "match"]) {
+      if (entry[field].includes("\0")) {
+        throw new Error(
+          `legacy baseline entry ${index} field ${field} contains the NUL key delimiter`,
+        );
+      }
+    }
   });
 }
 
@@ -390,6 +402,9 @@ function buildCorpusModel(bundle) {
 
   for (const document of bundle.corpus.documents) {
     maxDocumentIdLength = Math.max(maxDocumentIdLength, document.documentId.length);
+    if (document.documentId.includes("\0")) {
+      identityIssues.push(`${document.documentId} contains the NUL composite-id delimiter`);
+    }
     const seenPaths = new Set();
     const adaptedSegments = [];
     for (const segment of document.segments) {
@@ -398,6 +413,11 @@ function buildCorpusModel(bundle) {
       if (!path) {
         identityIssues.push(`${document.documentId}/${segment.segmentId} has no locator label`);
         continue;
+      }
+      if (segment.segmentId.includes("\0") || path.includes("\0")) {
+        identityIssues.push(
+          `${document.documentId}/${segment.segmentId} contains the NUL key delimiter`,
+        );
       }
       maxSegmentPathLength = Math.max(maxSegmentPathLength, path.length);
       if (path.length > 256) {
@@ -486,6 +506,15 @@ async function buildFindingRecords(options) {
       ...common,
       segmentId: corpusSegment.adaptedSegmentId,
     });
+    if (
+      item.lang.includes("\0") ||
+      finding.rule.id.includes("\0") ||
+      finding.matchedText.includes("\0")
+    ) {
+      throw new Error(
+        `finding key material contains the NUL key delimiter: ${item.documentId}/${item.segmentId}`,
+      );
+    }
     const exactKey = legacyKey({
       route: item.documentId,
       lang: item.lang,
