@@ -137,21 +137,53 @@ export const shadowReconciliationSummarySchema = z
         message: "totalEntries must equal the sum of countsByClass",
       });
     }
+    const seenClassifications = new Set<string>();
+    value.countsByClassification.forEach((entry, index) => {
+      if (seenClassifications.has(entry.classification)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["countsByClassification", index, "classification"],
+          message: "countsByClassification entries must be unique",
+        });
+      }
+      seenClassifications.add(entry.classification);
+    });
+    const classificationTotal = value.countsByClassification.reduce(
+      (sum, entry) => sum + entry.count,
+      0,
+    );
+    if (classificationTotal !== value.totalEntries) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["totalEntries"],
+        message: "totalEntries must equal the sum of countsByClassification",
+      });
+    }
   });
 
-export const shadowReconciliationReportSchema = z.strictObject({
-  schema: z.literal("language-tools/shadow-reconciliation-report@1"),
-  generatedAt: z.string().datetime(),
-  subject: shadowReconciliationSubjectSchema,
-  inputs: z.array(migrationArtifactReferenceSchema).min(1).max(16),
-  summary: shadowReconciliationSummarySchema,
-  entries: z.array(shadowReconciliationEntrySchema).max(50_000),
-  notes: z.array(z.string().min(1).max(1024)).max(16).optional(),
-  verdict: z.strictObject({
-    status: z.enum(["pass", "review-required", "fail"]),
-    reasons: z.array(z.string().min(1).max(1024)).max(64),
-  }),
-});
+export const shadowReconciliationReportSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/shadow-reconciliation-report@1"),
+    generatedAt: z.string().datetime(),
+    subject: shadowReconciliationSubjectSchema,
+    inputs: z.array(migrationArtifactReferenceSchema).min(1).max(16),
+    summary: shadowReconciliationSummarySchema,
+    entries: z.array(shadowReconciliationEntrySchema).max(50_000),
+    notes: z.array(z.string().min(1).max(1024)).max(16).optional(),
+    verdict: z.strictObject({
+      status: z.enum(["pass", "review-required", "fail"]),
+      reasons: z.array(z.string().min(1).max(1024)).max(64),
+    }),
+  })
+  .superRefine((value, ctx) => {
+    if (value.entries.length !== value.summary.totalEntries) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["summary", "totalEntries"],
+        message: "summary.totalEntries must equal entries.length",
+      });
+    }
+  });
 
 export const migrationExceptionSchema = z
   .strictObject({
