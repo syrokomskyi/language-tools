@@ -17,7 +17,12 @@ import {
   BACKEND_POOL_INSTANCE,
   analysisCachePolicyDigest,
 } from "./segment-analysis.js";
-import { serviceError } from "./service-error.js";
+import {
+  completeInteractiveCheckMetering,
+  startInteractiveCheckMetering,
+  type InteractiveCheckMeteringStart,
+} from "./interactive-metering.js";
+import { ServiceError, serviceError } from "./service-error.js";
 
 const WORKER_ANALYSIS_CONCURRENCY = 2;
 const WORKER_CACHE_LOOKUP_CONCURRENCY = 6;
@@ -63,6 +68,7 @@ export async function executeCheck(options: {
   env?: Env;
 }): Promise<CheckResponse> {
   const detailLevel = options.request.detailLevel ?? "minimal";
+  const env = options.env;
   const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
   const coverageFacts: CoverageFact[] = [];
   const analyzable: Array<{
@@ -106,49 +112,114 @@ export async function executeCheck(options: {
     }
   });
 
-  const analyzed = await analyzeSegmentBatch({
-    items: analyzable.map((item) => ({
+  let metering: InteractiveCheckMeteringStart | undefined;
+  if (env) {
+    try {
+      metering = await startInteractiveCheckMetering(env, {
+        tenantScope,
+        tenantNamespace: options.request.tenantNamespace,
+        detailLevel,
+        segmentCount: options.request.segments.length,
+        charCount: options.request.segments.reduce((sum, segment) => sum + segment.text.length, 0),
+        checkedSegmentCount: analyzable.length,
+        checkedCharCount: analyzable.reduce((sum, item) => sum + item.segment.text.length, 0),
+      });
+    } catch {
+      throw serviceError(
+        503,
+        "metering_unavailable",
+        "Interactive check metering is currently unavailable; retry later.",
+        true,
+      );
+    }
+  }
+
+  try {
+    const analyzed = await analyzeSegmentBatch({
+      items: analyzable.map((item) => ({
+        documentId: options.request.documentId,
+        segment: item.segment,
+        effectiveLang: item.effectiveLang,
+        backendCode: item.backendCode,
+      })),
+      tenantScope,
+      ctx: options.ctx,
+      concurrency: WORKER_ANALYSIS_CONCURRENCY,
+      cacheConcurrency: WORKER_CACHE_LOOKUP_CONCURRENCY,
+      ...(env ? { env, cachePolicyDigest: await analysisCachePolicyDigest() } : {}),
+    });
+
+    const resultsByIndex = new Map<number, CheckResult>();
+    analyzed.forEach((output, index) => {
+      const item = analyzable[index];
+      resultsByIndex.set(item.resultIndex, shapeCheckResult(output, detailLevel));
+    });
+
+    const results = options.request.segments
+      .map((_, index) => resultsByIndex.get(index))
+      .filter((result): result is CheckResult => result !== undefined);
+
+    const checkedCount = coverageFacts.filter((fact) => fact.checked).length;
+    const response = {
+      schema: "language-tools/check-response@1" as const,
+      tenantNamespace: options.request.tenantNamespace,
       documentId: options.request.documentId,
-      segment: item.segment,
-      effectiveLang: item.effectiveLang,
-      backendCode: item.backendCode,
-    })),
-    tenantScope,
-    ctx: options.ctx,
-    concurrency: WORKER_ANALYSIS_CONCURRENCY,
-    cacheConcurrency: WORKER_CACHE_LOOKUP_CONCURRENCY,
-    ...(options.env
-      ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
-      : {}),
-  });
+      detailLevel,
+      coverage: {
+        status:
+          checkedCount === coverageFacts.length
+            ? ("covered" as const)
+            : checkedCount === 0
+              ? ("uncovered" as const)
+              : ("partially-covered" as const),
+        facts: coverageFacts,
+      },
+      results,
+    };
 
-  const resultsByIndex = new Map<number, CheckResult>();
-  analyzed.forEach((output, index) => {
-    const item = analyzable[index];
-    resultsByIndex.set(item.resultIndex, shapeCheckResult(output, detailLevel));
-  });
+    if (metering && env) {
+      const success = {
+        responseBytes: new TextEncoder().encode(JSON.stringify(response)).byteLength,
+        findingCount: analyzed.reduce((sum, output) => sum + output.findings.length, 0),
+        backendRequestCount: analyzed.filter((output) => output.cache.status !== "hit").length,
+        backendCharCount: analyzed
+          .filter((output) => output.cache.status !== "hit")
+          .reduce((sum, output) => sum + output.input.segment.text.length, 0),
+        backendMsTotal: analyzed.reduce((sum, output) => sum + output.timings.backendMs, 0),
+        cacheHitCount: analyzed.filter((output) => output.cache.status === "hit").length,
+        cacheMissCount: analyzed.filter((output) => output.cache.status === "miss").length,
+        cacheDisabledCount: analyzed.filter((output) => output.cache.status === "disabled").length,
+        cacheWriteFailureCount: analyzed.filter((output) => output.cache.writeFailed).length,
+        cacheInvalidArtifactCount: analyzed.filter((output) => output.cache.invalidArtifact).length,
+        cacheLookupFailureCount: analyzed.filter((output) => output.cache.lookupFailed).length,
+      };
+      try {
+        await completeInteractiveCheckMetering(env, {
+          checkId: metering.checkId,
+          outcome: "succeeded",
+          success,
+        });
+      } catch {
+        throw serviceError(
+          503,
+          "metering_unavailable",
+          "Interactive check metering completion is currently unavailable; retry later.",
+          true,
+        );
+      }
+    }
 
-  const results = options.request.segments
-    .map((_, index) => resultsByIndex.get(index))
-    .filter((result): result is CheckResult => result !== undefined);
-
-  const checkedCount = coverageFacts.filter((fact) => fact.checked).length;
-  return {
-    schema: "language-tools/check-response@1",
-    tenantNamespace: options.request.tenantNamespace,
-    documentId: options.request.documentId,
-    detailLevel,
-    coverage: {
-      status:
-        checkedCount === coverageFacts.length
-          ? "covered"
-          : checkedCount === 0
-            ? "uncovered"
-            : "partially-covered",
-      facts: coverageFacts,
-    },
-    results,
-  };
+    return response;
+  } catch (error) {
+    if (metering && env) {
+      await completeInteractiveCheckMetering(env, {
+        checkId: metering.checkId,
+        outcome: "failed",
+        errorCode: error instanceof ServiceError ? error.code : "internal_error",
+      }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 function shapeCheckResult(

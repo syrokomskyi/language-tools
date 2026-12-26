@@ -1,6 +1,10 @@
-import type { EvaluationStatus } from "@warpgogol/language-tools";
+import {
+  INTERACTIVE_CHECK_METERING_RETENTION_MS,
+  type EvaluationStatus,
+} from "@warpgogol/language-tools";
 import { cleanupOrphanCacheArtifacts } from "./cache-lifecycle.js";
 import { CACHE_ORPHAN_GRACE_MS } from "./cache-lifecycle.js";
+import { deleteExpiredInteractiveCheckMeteringRows } from "./interactive-metering.js";
 import {
   deleteExpiredEvaluationInputArtifactRows,
   ensureEvaluationSchema,
@@ -85,6 +89,7 @@ export type EvaluationRetentionCleanupSummary = {
   cacheOrphansUnknown: number;
   jobRowsDeleted: number;
   inputArtifactRowsDeleted: number;
+  interactiveMeteringRowsDeleted: number;
 };
 
 export async function cleanupEvaluationRetention(
@@ -98,6 +103,9 @@ export async function cleanupEvaluationRetention(
   const resultCutoffMs = nowMs - retention.resultArtifactMs;
   const cacheCutoffMs = nowMs - retention.cacheArtifactMs;
   const metadataCutoffIso = new Date(resultCutoffMs).toISOString();
+  const interactiveMeteringCutoffIso = new Date(
+    nowMs - INTERACTIVE_CHECK_METERING_RETENTION_MS,
+  ).toISOString();
 
   const staleJobsFailed = await failStaleActiveJobs(
     env,
@@ -132,6 +140,10 @@ export async function cleanupEvaluationRetention(
     env,
     metadataCutoffIso,
   );
+  const interactiveMeteringRowsDeleted = await deleteExpiredInteractiveCheckMeteringRows(
+    env,
+    interactiveMeteringCutoffIso,
+  );
 
   return {
     staleJobsFailed,
@@ -146,6 +158,7 @@ export async function cleanupEvaluationRetention(
     cacheOrphansUnknown: cacheOrphans.classifiedUnknown,
     jobRowsDeleted,
     inputArtifactRowsDeleted,
+    interactiveMeteringRowsDeleted,
   };
 }
 

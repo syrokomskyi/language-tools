@@ -47,6 +47,9 @@ export const PRODUCTION_CONTROL_LIMITS = Object.freeze({
   backendCircuitCooldownMs: 60_000,
 });
 
+export const INTERACTIVE_CHECK_METERING_REVISION = "interactive-check-metering-1";
+export const INTERACTIVE_CHECK_METERING_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
+
 export const DETAIL_LEVELS = ["minimal", "standard", "diagnostic"] as const;
 export const LANGUAGE_STATUSES = [
   "verified",

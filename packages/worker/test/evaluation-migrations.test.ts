@@ -53,7 +53,12 @@ describe("evaluation D1 migrations", () => {
       .all()
       .map((row) => (row as { name: string }).name);
     expect(tables).toEqual(
-      expect.arrayContaining(["d1_migrations", "evaluations", "evaluation_input_artifacts"]),
+      expect.arrayContaining([
+        "d1_migrations",
+        "evaluations",
+        "evaluation_input_artifacts",
+        "interactive_check_metering",
+      ]),
     );
   });
 });

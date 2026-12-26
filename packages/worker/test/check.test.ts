@@ -1,6 +1,12 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { checkResponseSchema, type CheckRequest } from "@warpgogol/language-tools";
 import { executeCheck, parseCheckRequest } from "../src/lib/check.js";
+import {
+  applyEvaluationMigrationFixture,
+  memoryD1,
+  type SqliteMigrationDatabase,
+} from "./evaluation-migration-utils.js";
 
 function validRequest(): CheckRequest {
   return {
@@ -100,7 +106,10 @@ describe("executeCheck", () => {
 
   it("uses the tenant-scoped cache when worker bindings are available", async () => {
     const objects = new Map<string, string>();
+    const db = new DatabaseSync(":memory:") as unknown as SqliteMigrationDatabase;
+    applyEvaluationMigrationFixture(db);
     const env = {
+      EVALUATION_DB: memoryD1(db),
       EVALUATION_ARTIFACTS: {
         async get(key: string) {
           const text = objects.get(key);
@@ -163,5 +172,196 @@ describe("executeCheck", () => {
       expect(key).not.toContain("warpgogol");
       expect(key).not.toContain("Das ist ein Test");
     }
+
+    const meteringRows = db
+      .prepare(
+        `SELECT status, cache_hit_count, cache_miss_count, backend_request_count
+           FROM interactive_check_metering
+          ORDER BY created_at, check_id`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    expect(meteringRows).toHaveLength(2);
+    expect(meteringRows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          status: "succeeded",
+          cache_hit_count: 0,
+          cache_miss_count: 1,
+          backend_request_count: 1,
+        }),
+        expect.objectContaining({
+          status: "succeeded",
+          cache_hit_count: 1,
+          cache_miss_count: 0,
+          backend_request_count: 0,
+        }),
+      ]),
+    );
+  });
+
+  it("meters unsupported-only success without backend or cache cost", async () => {
+    const db = new DatabaseSync(":memory:") as unknown as SqliteMigrationDatabase;
+    applyEvaluationMigrationFixture(db);
+    const env = {
+      EVALUATION_DB: memoryD1(db),
+      EVALUATION_ARTIFACTS: {
+        async get() {
+          return null;
+        },
+        async put() {
+          throw new Error("unsupported-only checks must not write cache artifacts");
+        },
+      },
+      LANGUAGE_TOOLS_CACHE_KEY: "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    } as unknown as Env;
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async () => {
+              throw new Error("unsupported-only checks must not call the backend");
+            },
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+    const request = {
+      ...validRequest(),
+      segments: [{ segmentId: "uz-1", text: "Bu test.", lang: "uz" }],
+    };
+
+    const response = await executeCheck({
+      request,
+      accessConsumerId: "service-token.access",
+      ctx,
+      env,
+    });
+
+    expect(response.coverage.status).toBe("uncovered");
+    expect(response.results).toHaveLength(0);
+    const rows = db
+      .prepare(
+        `SELECT status, checked_segment_count, checked_char_count, backend_request_count,
+                backend_char_count, cache_hit_count, cache_miss_count, cache_disabled_count
+           FROM interactive_check_metering`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    expect(rows).toEqual([
+      expect.objectContaining({
+        status: "succeeded",
+        checked_segment_count: 0,
+        checked_char_count: 0,
+        backend_request_count: 0,
+        backend_char_count: 0,
+        cache_hit_count: 0,
+        cache_miss_count: 0,
+        cache_disabled_count: 0,
+      }),
+    ]);
+  });
+
+  it("marks the metering row failed when backend analysis fails", async () => {
+    const db = new DatabaseSync(":memory:") as unknown as SqliteMigrationDatabase;
+    applyEvaluationMigrationFixture(db);
+    const env = {
+      EVALUATION_DB: memoryD1(db),
+      EVALUATION_ARTIFACTS: {
+        async get() {
+          return null;
+        },
+        async put() {
+          throw new Error("failed backend analysis must not write cache artifacts");
+        },
+      },
+      LANGUAGE_TOOLS_CACHE_KEY: "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    } as unknown as Env;
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async () => ({
+              ok: false,
+              status: 503,
+              body: "backend failed",
+            }),
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+    const request = {
+      ...validRequest(),
+      segments: [{ segmentId: "de-1", text: "Das ist ein Test." }],
+    };
+
+    await expect(
+      executeCheck({
+        request,
+        accessConsumerId: "service-token.access",
+        ctx,
+        env,
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: "backend_unavailable",
+    });
+
+    const rows = db
+      .prepare(
+        `SELECT status, error_code, segment_count, checked_segment_count, response_bytes,
+                backend_request_count
+           FROM interactive_check_metering`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    expect(rows).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        error_code: "backend_unavailable",
+        segment_count: 1,
+        checked_segment_count: 1,
+        response_bytes: null,
+        backend_request_count: null,
+      }),
+    ]);
+  });
+
+  it("fails closed without backend analysis when interactive metering is unavailable", async () => {
+    let upstreamCalls = 0;
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async () => {
+              upstreamCalls += 1;
+              return {
+                ok: true,
+                status: 200,
+                body: JSON.stringify({ software: { version: "6.8" }, matches: [] }),
+              };
+            },
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+    const env = {
+      EVALUATION_DB: {
+        prepare() {
+          throw new Error("metering store unavailable");
+        },
+      },
+    } as unknown as Env;
+
+    await expect(
+      executeCheck({
+        request: validRequest(),
+        accessConsumerId: "service-token.access",
+        ctx,
+        env,
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: "metering_unavailable",
+      retryable: true,
+    });
+    expect(upstreamCalls).toBe(0);
   });
 });

@@ -158,6 +158,34 @@ const expectedD1Schema = {
       "char_count",
       "consumed_evaluation_id",
     ],
+    interactive_check_metering: [
+      "check_id",
+      "tenant_scope",
+      "tenant_namespace",
+      "status",
+      "created_at",
+      "completed_at",
+      "metering_revision",
+      "contract_version",
+      "capability_revision",
+      "detail_level",
+      "segment_count",
+      "char_count",
+      "checked_segment_count",
+      "checked_char_count",
+      "response_bytes",
+      "finding_count",
+      "backend_request_count",
+      "backend_char_count",
+      "backend_ms_total",
+      "cache_hit_count",
+      "cache_miss_count",
+      "cache_disabled_count",
+      "cache_write_failure_count",
+      "cache_invalid_artifact_count",
+      "cache_lookup_failure_count",
+      "error_code",
+    ],
   },
   indexes: [
     "evaluations_tenant_idempotency",
@@ -165,6 +193,8 @@ const expectedD1Schema = {
     "evaluations_status_tenant",
     "evaluation_input_artifacts_tenant_idempotency",
     "evaluation_input_artifacts_tenant_created",
+    "interactive_check_metering_tenant_created",
+    "interactive_check_metering_created",
   ],
 };
 
@@ -823,7 +853,7 @@ function readD1PreservationSnapshot(databaseId) {
       },
     ])[0]?.results ?? [];
   const tableNames = new Set(tableRows.map((row) => row.name));
-  const countTables = ["evaluations", "evaluation_input_artifacts"];
+  const countTables = ["evaluations", "evaluation_input_artifacts", "interactive_check_metering"];
   const statements = [];
   const statementKinds = [];
   for (const table of countTables) {
@@ -852,6 +882,7 @@ function readD1PreservationSnapshot(databaseId) {
     tables: {
       evaluations: tableNames.has("evaluations"),
       evaluation_input_artifacts: tableNames.has("evaluation_input_artifacts"),
+      interactive_check_metering: tableNames.has("interactive_check_metering"),
       d1_migrations: tableNames.has("d1_migrations"),
     },
     counts,
@@ -862,7 +893,7 @@ function readD1PreservationSnapshot(databaseId) {
 function verifyD1Preservation(before, after) {
   const checks = [];
   const failures = [];
-  for (const table of ["evaluations", "evaluation_input_artifacts"]) {
+  for (const table of ["evaluations", "evaluation_input_artifacts", "interactive_check_metering"]) {
     const beforeCount = before.counts[table];
     const afterCount = after.counts[table];
     if (beforeCount === null) {

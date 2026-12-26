@@ -203,6 +203,7 @@ describe("cleanupEvaluationRetention", () => {
       cacheOrphansUnknown: 2,
       jobRowsDeleted: 7,
       inputArtifactRowsDeleted: 7,
+      interactiveMeteringRowsDeleted: 7,
     });
     expect(fixture.deletedKeys).toEqual([
       ["input/evaluations/old.encrypted.json"],
@@ -215,7 +216,11 @@ describe("cleanupEvaluationRetention", () => {
     expect(
       fixture.sql.some((query) => query.includes("DELETE FROM evaluation_input_artifacts")),
     ).toBe(true);
-    expect(fixture.params.at(-1)).toEqual(["2025-12-25T00:00:00.000Z"]);
+    expect(
+      fixture.sql.some((query) => query.includes("DELETE FROM interactive_check_metering")),
+    ).toBe(true);
+    expect(fixture.params.at(-2)).toEqual(["2025-12-25T00:00:00.000Z"]);
+    expect(fixture.params.at(-1)).toEqual(["2026-11-25T00:00:00.000Z"]);
   });
 });
 

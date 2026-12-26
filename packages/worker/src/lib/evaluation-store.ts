@@ -136,7 +136,10 @@ type EvaluationRow = {
   workflow_instance_id: string;
 };
 
-export const REQUIRED_EVALUATION_MIGRATIONS = ["0001_initial_evaluation_schema.sql"] as const;
+export const REQUIRED_EVALUATION_MIGRATIONS = [
+  "0001_initial_evaluation_schema.sql",
+  "0002_interactive_check_metering.sql",
+] as const;
 
 const evaluationSchemaReadyByDatabase = new WeakMap<object, Promise<void>>();
 
