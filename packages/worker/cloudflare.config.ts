@@ -81,14 +81,17 @@ export default defineConfig(({ mode }) => {
       },
       observability: {
         enabled: true,
+        headSamplingRate: 1,
         redactQueryString: true,
         logs: {
           enabled: true,
+          headSamplingRate: 1,
           persist: true,
           invocationLogs: true,
         },
         traces: {
           enabled: true,
+          headSamplingRate: 1,
           persist: true,
         },
       },
