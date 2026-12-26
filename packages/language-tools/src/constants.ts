@@ -38,7 +38,17 @@ export const EVALUATION_ADMISSION_LIMITS = Object.freeze({
 
 export const BACKEND_ADMISSION_LIMITS = Object.freeze({
   maxConcurrentRequests: 4,
+  burstRequests: 4,
+  sustainedRequestsPerSecond: 4,
 });
+
+export const RESULT_BYTE_LIMITS = Object.freeze({
+  maxCheckResponseBytes: 1024 * 1024,
+  maxEvaluationEvidenceBytes: 8 * 1024 * 1024,
+  maxEvaluationResultBytes: 9 * 1024 * 1024,
+});
+
+export const PRODUCTION_CONTROL_POLICY_REVISION = "production-control-policy-1";
 
 export const PRODUCTION_CONTROL_LIMITS = Object.freeze({
   maxEvaluationsPerTenantPerHour: 4,

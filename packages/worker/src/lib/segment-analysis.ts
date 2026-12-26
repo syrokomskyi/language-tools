@@ -5,6 +5,7 @@ import {
   LANGUAGETOOL_SERVER_VERSION,
   NORMALIZATION_SEMANTICS_REVISION,
   PRODUCTION_CONTROL_LIMITS,
+  PRODUCTION_CONTROL_POLICY_REVISION,
   SYNC_CHECK_LIMITS,
   type CheckRequest,
   type Finding,
@@ -933,6 +934,7 @@ async function callLanguageTool(options: {
       }
 
       let retrySaturation = false;
+      let retrySaturationDelayMs = 0;
       try {
         if (!proxied.ok && proxied.code === "backend_circuit_open") {
           throw serviceError(
@@ -945,8 +947,36 @@ async function callLanguageTool(options: {
               limit: "backendCircuitFailureThreshold",
               max: PRODUCTION_CONTROL_LIMITS.backendCircuitFailureThreshold,
               cooldownMs: PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs,
+              policyRevision: PRODUCTION_CONTROL_POLICY_REVISION,
             },
           );
+        }
+
+        if (!proxied.ok && proxied.code === "backend_cadence_saturated") {
+          retrySaturation =
+            options.saturationBehavior === "retry" && attempt < BACKEND_SATURATION_RETRY_ATTEMPTS;
+          retrySaturationDelayMs = proxied.retryAfterMs;
+          if (!retrySaturation) {
+            throw serviceError(
+              429,
+              "rate_limited",
+              "Language backend burst/cadence limit is currently saturated.",
+              true,
+              {
+                backend: "languagetool",
+                limit: "backendSustainedRequestsPerSecond",
+                max: BACKEND_ADMISSION_LIMITS.sustainedRequestsPerSecond,
+                burstRequests: BACKEND_ADMISSION_LIMITS.burstRequests,
+                retryAfterMs: proxied.retryAfterMs,
+                saturationBehavior:
+                  options.saturationBehavior === "retry" ? "retry-exhausted" : "fail-fast",
+                ...(options.saturationBehavior === "retry"
+                  ? { retryAttempts: BACKEND_SATURATION_RETRY_ATTEMPTS }
+                  : {}),
+                policyRevision: PRODUCTION_CONTROL_POLICY_REVISION,
+              },
+            );
+          }
         }
 
         if (!proxied.ok && proxied.code === "backend_concurrency_saturated") {
@@ -967,6 +997,7 @@ async function callLanguageTool(options: {
                 ...(options.saturationBehavior === "retry"
                   ? { retryAttempts: BACKEND_SATURATION_RETRY_ATTEMPTS }
                   : {}),
+                policyRevision: PRODUCTION_CONTROL_POLICY_REVISION,
               },
             );
           }
@@ -1017,7 +1048,7 @@ async function callLanguageTool(options: {
       }
 
       if (retrySaturation) {
-        await sleep(backendSaturationDelayMs(attempt));
+        await sleep(Math.max(backendSaturationDelayMs(attempt), retrySaturationDelayMs));
       }
     }
   } finally {

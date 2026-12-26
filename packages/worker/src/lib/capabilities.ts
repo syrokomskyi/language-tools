@@ -1,8 +1,13 @@
 import {
+  BACKEND_ADMISSION_LIMITS,
   CAPABILITY_REVISION,
+  EVALUATION_ADMISSION_LIMITS,
   INTERACTIVE_CHECK_METERING_RETENTION_MS,
   INTERACTIVE_CHECK_METERING_REVISION,
   LANGUAGETOOL_SERVER_VERSION,
+  PRODUCTION_CONTROL_LIMITS,
+  PRODUCTION_CONTROL_POLICY_REVISION,
+  RESULT_BYTE_LIMITS,
   capabilityCompositionForRevision,
   capabilityMatrixEntry,
   computeCapabilityCompositionDigest,
@@ -29,6 +34,34 @@ export async function capabilitiesDocument(): Promise<CapabilitiesResponse> {
       revision: INTERACTIVE_CHECK_METERING_REVISION,
       enforcement: "measurement-only" as const,
       metadataRetentionDays: INTERACTIVE_CHECK_METERING_RETENTION_MS / (24 * 60 * 60 * 1_000),
+    },
+    productionControls: {
+      revision: PRODUCTION_CONTROL_POLICY_REVISION,
+      asynchronousEvaluations: {
+        enforcement: "baseline-enforced" as const,
+        maxInflightEvaluationsPerTenant:
+          EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsPerTenant,
+        maxInflightEvaluationsGlobal: EVALUATION_ADMISSION_LIMITS.maxInflightEvaluationsGlobal,
+        maxEvaluationsPerTenantPerHour: PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerHour,
+        maxEvaluationsPerTenantPerDay: PRODUCTION_CONTROL_LIMITS.maxEvaluationsPerTenantPerDay,
+      },
+      interactiveChecks: {
+        meteringEnforcement: "measurement-only" as const,
+        frequencyCapEnforcement: "not-configured" as const,
+        costCapEnforcement: "not-configured" as const,
+      },
+      backend: {
+        maxConcurrentRequests: BACKEND_ADMISSION_LIMITS.maxConcurrentRequests,
+        burstRequests: BACKEND_ADMISSION_LIMITS.burstRequests,
+        sustainedRequestsPerSecond: BACKEND_ADMISSION_LIMITS.sustainedRequestsPerSecond,
+        circuitFailureThreshold: PRODUCTION_CONTROL_LIMITS.backendCircuitFailureThreshold,
+        circuitCooldownMs: PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs,
+      },
+      resultBytes: {
+        maxCheckResponseBytes: RESULT_BYTE_LIMITS.maxCheckResponseBytes,
+        maxEvaluationEvidenceBytes: RESULT_BYTE_LIMITS.maxEvaluationEvidenceBytes,
+        maxEvaluationResultBytes: RESULT_BYTE_LIMITS.maxEvaluationResultBytes,
+      },
     },
     languages: inputs.analysis.capabilityMatrix.languages.map(capabilityLanguage),
   };

@@ -1,5 +1,6 @@
 import {
   CAPABILITY_REVISION,
+  RESULT_BYTE_LIMITS,
   SYNC_CHECK_LIMITS,
   checkRequestSchema,
   type CheckRequest,
@@ -22,6 +23,7 @@ import {
   startInteractiveCheckMetering,
   type InteractiveCheckMeteringStart,
 } from "./interactive-metering.js";
+import { enforceJsonByteLimit } from "./output-bytes.js";
 import { ServiceError, serviceError } from "./service-error.js";
 
 const WORKER_ANALYSIS_CONCURRENCY = 2;
@@ -177,9 +179,16 @@ export async function executeCheck(options: {
       results,
     };
 
+    const responseBytes = enforceJsonByteLimit({
+      value: response,
+      maxBytes: RESULT_BYTE_LIMITS.maxCheckResponseBytes,
+      limit: "maxCheckResponseBytes",
+      message: "Synchronous check result exceeds the typed response byte limit.",
+    });
+
     if (metering && env) {
       const success = {
-        responseBytes: new TextEncoder().encode(JSON.stringify(response)).byteLength,
+        responseBytes,
         findingCount: analyzed.reduce((sum, output) => sum + output.findings.length, 0),
         backendRequestCount: analyzed.filter((output) => output.cache.status !== "hit").length,
         backendCharCount: analyzed

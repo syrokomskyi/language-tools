@@ -104,6 +104,53 @@ describe("executeCheck", () => {
     expect(response.results[0].diagnostics?.backend?.instance).toBe("instance-0");
   });
 
+  it("fails closed with typed metadata when the shaped response exceeds the byte limit", async () => {
+    const ctx = {
+      exports: {
+        LanguageToolBackend: {
+          getByName: () => ({
+            proxyLanguageToolCheck: async () => ({
+              ok: true,
+              status: 200,
+              body: JSON.stringify({
+                software: { version: "6.8" },
+                matches: [
+                  {
+                    message: "m".repeat(1_100_000),
+                    offset: 0,
+                    length: 1,
+                    replacements: [],
+                    rule: { id: "LARGE_MESSAGE_FIXTURE" },
+                  },
+                ],
+              }),
+            }),
+          }),
+        },
+      },
+    } as unknown as ExecutionContext;
+
+    await expect(
+      executeCheck({
+        request: {
+          ...validRequest(),
+          segments: [{ segmentId: "de-1", text: "x" }],
+        },
+        accessConsumerId: "service-token.access",
+        ctx,
+      }),
+    ).rejects.toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+      retryable: false,
+      details: {
+        limit: "maxCheckResponseBytes",
+        max: 1_048_576,
+        policyRevision: "production-control-policy-1",
+      },
+    });
+  });
+
   it("uses the tenant-scoped cache when worker bindings are available", async () => {
     const objects = new Map<string, string>();
     const db = new DatabaseSync(":memory:") as unknown as SqliteMigrationDatabase;

@@ -19,6 +19,38 @@ describe("capabilities document", () => {
     );
   });
 
+  it("discloses the versioned production-control posture without final interactive numeric caps", async () => {
+    const document = await capabilitiesDocument();
+
+    expect(document.productionControls).toEqual({
+      revision: "production-control-policy-1",
+      asynchronousEvaluations: {
+        enforcement: "baseline-enforced",
+        maxInflightEvaluationsPerTenant: 2,
+        maxInflightEvaluationsGlobal: 4,
+        maxEvaluationsPerTenantPerHour: 4,
+        maxEvaluationsPerTenantPerDay: 12,
+      },
+      interactiveChecks: {
+        meteringEnforcement: "measurement-only",
+        frequencyCapEnforcement: "not-configured",
+        costCapEnforcement: "not-configured",
+      },
+      backend: {
+        maxConcurrentRequests: 4,
+        burstRequests: 4,
+        sustainedRequestsPerSecond: 4,
+        circuitFailureThreshold: 3,
+        circuitCooldownMs: 60_000,
+      },
+      resultBytes: {
+        maxCheckResponseBytes: 1_048_576,
+        maxEvaluationEvidenceBytes: 8_388_608,
+        maxEvaluationResultBytes: 9_437_184,
+      },
+    });
+  });
+
   it("derives public language entries from the composition matrix", async () => {
     const document = await capabilitiesDocument();
 

@@ -5,6 +5,7 @@ import {
   LANGUAGETOOL_UPSTREAM_COMMIT,
   PRODUCTION_CONTROL_LIMITS,
 } from "@warpgogol/language-tools";
+import { BackendRequestCadence } from "./lib/backend-cadence.js";
 import { injectedBackendFailureCode } from "./lib/dev-failure-injection.js";
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
@@ -17,6 +18,8 @@ const BACKEND_RESPONSE_MAX_BYTES = 1_048_576;
 const CONTAINER_PORT = 8010;
 const CIRCUIT_FAILURE_THRESHOLD = PRODUCTION_CONTROL_LIMITS.backendCircuitFailureThreshold;
 const CIRCUIT_COOLDOWN_MS = PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs;
+const BACKEND_BURST_REQUESTS = BACKEND_ADMISSION_LIMITS.burstRequests;
+const BACKEND_SUSTAINED_REQUESTS_PER_SECOND = BACKEND_ADMISSION_LIMITS.sustainedRequestsPerSecond;
 
 export type LanguageToolBackendStatus = {
   schema: "language-tools/backend-status@1";
@@ -24,6 +27,9 @@ export type LanguageToolBackendStatus = {
   starting: boolean;
   activeRequests: number;
   maxConcurrentRequests: number;
+  backendBurstRequests: number;
+  backendSustainedRequestsPerSecond: number;
+  backendCadenceAvailableTokens: number;
   inactivityTimeoutMs: number;
   circuitOpen: boolean;
   circuitFailures: number;
@@ -47,11 +53,21 @@ export type LanguageToolProxyResult =
   | {
       ok: false;
       code: "backend_concurrency_saturated" | "backend_circuit_open" | "backend_unavailable";
+    }
+  | {
+      ok: false;
+      code: "backend_cadence_saturated";
+      retryAfterMs: number;
     };
 
 export class LanguageToolBackend extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
   private activeRequests = 0;
+  private readonly cadence = new BackendRequestCadence({
+    burstRequests: BACKEND_BURST_REQUESTS,
+    sustainedRequestsPerSecond: BACKEND_SUSTAINED_REQUESTS_PER_SECOND,
+    nowMs: Date.now(),
+  });
   private circuitFailures = 0;
   private circuitOpenedAtMs: number | undefined;
 
@@ -72,6 +88,9 @@ export class LanguageToolBackend extends DurableObject<Env> {
       starting: this.starting !== undefined,
       activeRequests: this.activeRequests,
       maxConcurrentRequests: MAX_CONCURRENT_BACKEND_REQUESTS,
+      backendBurstRequests: BACKEND_BURST_REQUESTS,
+      backendSustainedRequestsPerSecond: BACKEND_SUSTAINED_REQUESTS_PER_SECOND,
+      backendCadenceAvailableTokens: this.cadence.snapshot(Date.now()).availableTokens,
       inactivityTimeoutMs: INACTIVITY_TIMEOUT_MS,
       circuitOpen,
       circuitFailures: this.circuitFailures,
@@ -141,6 +160,15 @@ export class LanguageToolBackend extends DurableObject<Env> {
       return {
         ok: false,
         code: "backend_concurrency_saturated",
+      };
+    }
+
+    const cadenceAdmission = this.cadence.admit(Date.now());
+    if (!cadenceAdmission.admitted) {
+      return {
+        ok: false,
+        code: "backend_cadence_saturated",
+        retryAfterMs: cadenceAdmission.retryAfterMs,
       };
     }
 

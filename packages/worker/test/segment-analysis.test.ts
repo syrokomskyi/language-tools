@@ -639,6 +639,35 @@ describe("backend saturation admission", () => {
     expect(backend.calls()).toBe(1);
   });
 
+  it("surfaces backend cadence saturation as typed retryable 429 with policy metadata", async () => {
+    const backend = contextWithBackendResults([
+      { ok: false, code: "backend_cadence_saturated", retryAfterMs: 250 },
+    ]);
+
+    await expect(
+      analyzeSegmentBatch({
+        items: [input("s1")],
+        tenantScope: "service-token.access\u001fwarpgogol",
+        ctx: backend.ctx,
+        concurrency: 1,
+      }),
+    ).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      retryable: true,
+      details: {
+        backend: "languagetool",
+        limit: "backendSustainedRequestsPerSecond",
+        max: 4,
+        burstRequests: 4,
+        retryAfterMs: 250,
+        saturationBehavior: "fail-fast",
+        policyRevision: "production-control-policy-1",
+      },
+    });
+    expect(backend.calls()).toBe(1);
+  });
+
   it("surfaces an open backend circuit as typed retryable 429 without retrying", async () => {
     const backend = contextWithBackendResults([{ ok: false, code: "backend_circuit_open" }]);
 

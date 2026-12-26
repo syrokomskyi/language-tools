@@ -189,6 +189,33 @@ export const capabilitiesResponseSchema = z.object({
     enforcement: z.literal("measurement-only"),
     metadataRetentionDays: z.number().int().positive(),
   }),
+  productionControls: z.strictObject({
+    revision: z.string().min(1),
+    asynchronousEvaluations: z.strictObject({
+      enforcement: z.literal("baseline-enforced"),
+      maxInflightEvaluationsPerTenant: z.number().int().positive(),
+      maxInflightEvaluationsGlobal: z.number().int().positive(),
+      maxEvaluationsPerTenantPerHour: z.number().int().positive(),
+      maxEvaluationsPerTenantPerDay: z.number().int().positive(),
+    }),
+    interactiveChecks: z.strictObject({
+      meteringEnforcement: z.literal("measurement-only"),
+      frequencyCapEnforcement: z.literal("not-configured"),
+      costCapEnforcement: z.literal("not-configured"),
+    }),
+    backend: z.strictObject({
+      maxConcurrentRequests: z.number().int().positive(),
+      burstRequests: z.number().int().positive(),
+      sustainedRequestsPerSecond: z.number().positive(),
+      circuitFailureThreshold: z.number().int().positive(),
+      circuitCooldownMs: z.number().int().positive(),
+    }),
+    resultBytes: z.strictObject({
+      maxCheckResponseBytes: z.number().int().positive(),
+      maxEvaluationEvidenceBytes: z.number().int().positive(),
+      maxEvaluationResultBytes: z.number().int().positive(),
+    }),
+  }),
   languages: z.array(capabilityLanguageSchema),
 });
 

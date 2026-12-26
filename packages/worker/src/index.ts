@@ -1,6 +1,8 @@
 import {
   CAPABILITY_REVISION,
   EVALUATION_LIMITS,
+  RESULT_BYTE_LIMITS,
+  PRODUCTION_CONTROL_POLICY_REVISION,
   SYNC_CHECK_LIMITS,
   evaluationResultResponseSchema,
   type EvaluationCreateRequest,
@@ -41,6 +43,7 @@ import {
   type EvaluationJobRecord,
 } from "./lib/evaluation-store.js";
 import { landingResponse } from "./lib/landing.js";
+import { enforceJsonByteLimit } from "./lib/output-bytes.js";
 import { disposeRpcValue, withTimeout } from "./lib/rpc.js";
 import {
   errorResponse,
@@ -455,6 +458,7 @@ async function createEvaluation(options: {
           globalInflight: insertion.globalInflight,
           tenantEvaluationsLastHour: insertion.tenantEvaluationsLastHour,
           tenantEvaluationsLastDay: insertion.tenantEvaluationsLastDay,
+          policyRevision: PRODUCTION_CONTROL_POLICY_REVISION,
         },
       );
     }
@@ -680,6 +684,12 @@ async function evaluationResult(options: {
   if (!parsed.success) {
     throw serviceError(500, "internal_error", "Stored evaluation result is invalid.", true);
   }
+  enforceJsonByteLimit({
+    value: parsed.data,
+    maxBytes: RESULT_BYTE_LIMITS.maxEvaluationResultBytes,
+    limit: "maxEvaluationResultBytes",
+    message: "Evaluation result exceeds the typed response byte limit.",
+  });
   return parsed.data;
 }
 

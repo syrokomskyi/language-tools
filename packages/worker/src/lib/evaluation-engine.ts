@@ -1,6 +1,7 @@
 import {
   CAPABILITY_REVISION,
   EVALUATION_LIMITS,
+  RESULT_BYTE_LIMITS,
   evaluationCreateRequestSchema,
   evaluationInputArtifactCreateRequestSchema,
   computeCapabilityCompositionDigest,
@@ -22,6 +23,7 @@ import {
 } from "./evaluation-chunks.js";
 import { canonicalJson, sha256Hex } from "./evaluation-crypto.js";
 import { analysisCachePolicyDigest, analyzeSegmentBatch } from "./segment-analysis.js";
+import { enforceJsonByteLimit } from "./output-bytes.js";
 import { serviceError } from "./service-error.js";
 
 const EVALUATION_ANALYSIS_CONCURRENCY = 2;
@@ -335,8 +337,8 @@ export async function buildEvaluationEvidence(options: {
     baselineDiff.new.length === 0 && coverageViolations.length === 0 ? "pass" : "fail-closed";
   const cache = await summarizeEvaluationCache(ordered, options.detailLevel);
 
-  return {
-    schema: "language-tools/evaluation-evidence@1",
+  const evidence: EvaluationEvidence = {
+    schema: "language-tools/evaluation-evidence@1" as const,
     evaluationId: options.evaluationId,
     tenantNamespace: options.tenantNamespace,
     detailLevel: options.detailLevel,
@@ -394,6 +396,13 @@ export async function buildEvaluationEvidence(options: {
       },
     },
   };
+  enforceJsonByteLimit({
+    value: evidence,
+    maxBytes: RESULT_BYTE_LIMITS.maxEvaluationEvidenceBytes,
+    limit: "maxEvaluationEvidenceBytes",
+    message: "Evaluation evidence exceeds the typed artifact byte limit.",
+  });
+  return evidence;
 }
 
 export async function analyzeEvaluationBundle(options: {
