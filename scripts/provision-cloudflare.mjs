@@ -41,10 +41,42 @@ function readEnvironmentOption(values) {
   return { environment, args: remaining };
 }
 
+function readConsumerTokenIdOptions(values) {
+  const consumerTokenIds = [];
+  const remaining = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    let id;
+    if (value === "--consumer-token-id") {
+      if (index + 1 >= values.length) {
+        throw new Error("--consumer-token-id requires a service-token UUID value");
+      }
+      id = values[index + 1];
+      index += 1;
+    } else if (value.startsWith("--consumer-token-id=")) {
+      id = value.slice("--consumer-token-id=".length);
+    }
+    if (id !== undefined) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        throw new Error(`--consumer-token-id must be a UUID, got ${id}`);
+      }
+      if (!consumerTokenIds.includes(id)) {
+        consumerTokenIds.push(id);
+      }
+    } else {
+      remaining.push(value);
+    }
+  }
+  return { consumerTokenIds, args: remaining };
+}
+
 const environmentOption = readEnvironmentOption(args);
 const environment = environmentOption.environment;
 args.length = 0;
 args.push(...environmentOption.args);
+const consumerTokenOption = readConsumerTokenIdOptions(args);
+args.length = 0;
+args.push(...consumerTokenOption.args);
 
 const environmentConfigs = {
   development: {
@@ -57,6 +89,7 @@ const environmentConfigs = {
     appName: "language-tools-dev",
     policyName: "language-tools-dev-service-auth",
     tokenName: "language-tools-dev-consumer",
+    consumerTokenNamePrefix: "language-tools-dev-",
     tokenDuration: "8760h",
     tokenTags: {
       product: "language-tools",
@@ -89,6 +122,7 @@ const environmentConfigs = {
     appName: "language-tools",
     policyName: "language-tools-service-auth",
     tokenName: "language-tools-consumer",
+    consumerTokenNamePrefix: "language-tools-prod-",
     tokenDuration: "8760h",
     tokenTags: {
       product: "language-tools",
@@ -249,7 +283,8 @@ async function main() {
   const teamDomain = accessTeamDomain(authDomain);
 
   const tokenOutcome = await ensureServiceToken({ rotateSecret, reconcile });
-  const policyOutcome = ensurePolicy(tokenOutcome.token, tokenOutcome.consumerTokens, {
+  const policyOutcome = ensurePolicy(tokenOutcome.token, tokenOutcome.allTokens, {
+    consumerTokenIds: consumerTokenOption.consumerTokenIds,
     reconcile,
   });
   const appOutcome = ensureApplication(policyOutcome.policy, { reconcile });
@@ -264,7 +299,7 @@ async function main() {
     authDomain,
     teamDomain,
     serviceToken: publicTokenFacts(tokenOutcome.token),
-    consumerServiceTokens: tokenOutcome.consumerTokens.map(publicTokenFacts),
+    consumerServiceTokens: policyOutcome.consumerTokens.map(publicTokenFacts),
     serviceTokenSecret: tokenOutcome.secretArtifact ?? {
       status: tokenOutcome.secretAvailable ? "available-local-artifact" : "unavailable",
       path: tokenOutcome.secretAvailable ? secretEnvPath : undefined,
@@ -357,7 +392,8 @@ function desiredPlan() {
       decision: "non_identity",
       include: [{ service_token: { token_id: tokenIdPlaceholder } }],
       additionalConsumers:
-        "tagged consumer tokens with product/environment/consumer tags are preserved in the exact Service Auth policy during reconciliation",
+        "consumer tokens are included only when explicitly passed with --consumer-token-id or already present in the policy; they must be enabled, correctly named, and carry exact product/environment/consumer tags",
+      explicitlyAuthorizedConsumerTokenIds: consumerTokenOption.consumerTokenIds,
     },
     application: applicationBody(policyIdPlaceholder),
     d1Database: {
@@ -554,7 +590,7 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
 
   return {
     token,
-    consumerTokens: taggedConsumerTokens(tokens, token),
+    allTokens: tokens,
     change,
     clientId: token.client_id,
     clientSecret,
@@ -565,18 +601,16 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
   };
 }
 
-function taggedConsumerTokens(tokens, bootstrapToken) {
-  return tokens
-    .filter(
-      (entry) =>
-        entry.id !== bootstrapToken.id &&
-        entry.enabled !== false &&
-        entry.tags?.product === "language-tools" &&
-        entry.tags?.environment === config.environment &&
-        typeof entry.tags?.consumer === "string" &&
-        /^[a-z0-9][a-z0-9-]*$/.test(entry.tags.consumer),
-    )
-    .sort((left, right) => String(left.name).localeCompare(String(right.name)));
+function validConsumerToken(entry) {
+  return (
+    entry.enabled !== false &&
+    typeof entry.name === "string" &&
+    entry.name.startsWith(config.consumerTokenNamePrefix) &&
+    entry.tags?.product === "language-tools" &&
+    entry.tags?.environment === config.environment &&
+    typeof entry.tags?.consumer === "string" &&
+    /^[a-z0-9][a-z0-9-]*$/.test(entry.tags.consumer)
+  );
 }
 
 function completeRotationOverlap(tokenOutcome, verification) {
@@ -620,8 +654,40 @@ function completeRotationOverlap(tokenOutcome, verification) {
   }
 }
 
-function ensurePolicy(token, consumerTokens, { reconcile: canReconcile }) {
+function ensurePolicy(token, allTokens, { consumerTokenIds, reconcile: canReconcile }) {
   const policies = cfListAll(["zero-trust", "access", "policies", "list"]);
+  let policy = policies.find((entry) => entry.name === config.policyName);
+  const existingConsumerIds = new Set(
+    normalizeRuleList(policy?.include)
+      .map((rule) => rule.service_token?.token_id)
+      .filter((id) => typeof id === "string" && id !== token.id),
+  );
+  for (const id of consumerTokenIds) {
+    existingConsumerIds.add(id);
+  }
+
+  const consumerTokens = [...existingConsumerIds]
+    .sort()
+    .map((id) => {
+      const entry = allTokens.find((candidate) => candidate.id === id);
+      if (!entry) {
+        if (consumerTokenIds.includes(id)) {
+          throw new Error(`Explicitly authorized consumer service token ${id} does not exist.`);
+        }
+        return undefined;
+      }
+      if (!validConsumerToken(entry)) {
+        if (consumerTokenIds.includes(id)) {
+          throw new Error(
+            `Explicitly authorized consumer service token ${id} is disabled, missing the ${config.consumerTokenNamePrefix}* naming convention, or missing exact product/environment/consumer tags.`,
+          );
+        }
+        return undefined;
+      }
+      return entry;
+    })
+    .filter((entry) => entry !== undefined);
+
   const desired = {
     name: config.policyName,
     decision: "non_identity",
@@ -631,7 +697,6 @@ function ensurePolicy(token, consumerTokens, { reconcile: canReconcile }) {
       })),
     ),
   };
-  let policy = policies.find((entry) => entry.name === config.policyName);
   let change = "unchanged";
   if (!policy) {
     policy = cfJson([
@@ -661,7 +726,7 @@ function ensurePolicy(token, consumerTokens, { reconcile: canReconcile }) {
     ]);
     change = "reconciled";
   }
-  return { policy, change };
+  return { policy, consumerTokens, change };
 }
 
 function ensureApplication(policy, { reconcile: canReconcile }) {
