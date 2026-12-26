@@ -54,6 +54,10 @@ describe("canonical migration helpers", () => {
     );
   });
 
+  it("sorts object keys by deterministic code-unit order rather than locale", () => {
+    expect(canonicalJson({ ä: 1, z: 2, a: 3 })).toBe('{"a":3,"z":2,"ä":1}');
+  });
+
   it("hashes empty input with the well-known SHA-256 value", async () => {
     expect(await sha256Hex("")).toBe(
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
