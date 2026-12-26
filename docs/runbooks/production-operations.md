@@ -1,6 +1,6 @@
 # Production operations runbook
 
-Status: initial operational doctrine for the production-readiness lane. It does not authorize consumer cutover and does not replace the pending guided observability, rollback, metering-availability, or shadow-diff decisions.
+Status: initial operational doctrine for the production-readiness lane. It does not authorize consumer cutover. The operator-approved initial observability, rollback, metering-availability, and shadow-diff dispositions are recorded in `docs/evidence/operator-production-policy-decisions-2026-12-26.md`; production implementation/rehearsal evidence is still future work.
 
 ## Production-control posture disclosure
 
@@ -32,6 +32,12 @@ The initial byte caps are anti-resource-exhaustion controls:
 - evaluation result response JSON: 9 MiB.
 
 A request that exceeds them fails closed with typed `413 payload_too_large` metadata. These caps do not redefine the larger input-upload bounds, and they are not a promise that every input accepted under count/character limits can produce successful evidence. Oversized-output failures must be investigated as product-limit events, not silently retried in a loop.
+
+## Interactive metering availability
+
+The operator-approved initial posture is fail-closed metering through production shadow and initial authoritative cutover. If required metering migration/schema state or writes are unavailable, `/v1/check` returns typed retryable `503 metering_unavailable` rather than executing or returning unmetered analysis. A successful response is not returned when its completion metering write failed.
+
+Do not weaken this posture merely to reduce visible errors. It may be revisited only after measured production availability incidents and an explicit versioned policy revision.
 
 ## Retention and cache-orphan operations
 
@@ -80,17 +86,19 @@ It does **not** prove every R2, D1, Workflow, platform, container, network, encr
 - reproduce new failure classes in controlled isolated dev where feasible before changing production cleanup logic;
 - any manual production artifact/metadata deletion is destructive and requires explicit operator approval outside routine operations.
 
-## Observability transitional posture
+## Observability production posture
 
-The deployed configuration intentionally makes the current default explicit:
+The operator-approved initial adoption-window posture is:
 
 - Workers logs enabled, persisted, invocation logs enabled, head sampling `1`;
-- Workers traces enabled, persisted, head sampling `1`;
-- query-string redaction enabled.
+- Workers traces enabled, persisted, head sampling `1` for the bounded initial adoption window;
+- query-string redaction enabled;
+- no external log/trace export destinations initially;
+- observability access scoped to `Metadata Read-Only` on the production Worker for people or agents that need debugging access.
 
-This preserves existing behavior as a transitional posture; it is **not** the final production observability decision. The 2026-12-26 bounded isolated-dev evidence showed zero controlled plaintext/canary/tenant/query-token/secret hits on scanned public surfaces, but also confirmed persisted client IP/network/geolocation, user-agent, TLS fingerprint, evaluation/request/trace/workflow/Durable Object identifiers, trace error strings, and broad automatic tracing.
+The current source Worker configuration already matches the initial sampling/persistence/redaction posture. The initial adoption window begins with production-shadow/consumer use after the current-source production refresh and ends at an explicit post-window operational review. After that window, the default direction is to keep persisted logs at head sampling `1` unless measured volume/cost proves that too expensive, and to reduce persisted traces toward head sampling `0.1` or revise that target from production evidence. External export requires a separate retention/access decision.
 
-Before consumer cutover, the operator must choose the production posture for persisted logs/traces, sampling, possible export, observability access roles, and acceptance of platform retention/metadata classes. Until then, observability evidence must be treated as operational metadata with privacy significance, not as a harmless debug stream.
+The 2026-12-26 bounded isolated-dev evidence showed zero controlled plaintext/canary/tenant/query-token/secret hits on scanned public surfaces, but also confirmed persisted client IP/network/geolocation, user-agent, TLS fingerprint, evaluation/request/trace/workflow/Durable Object identifiers, trace error strings, and broad automatic tracing. The operator accepts that documented seven-day platform retention and metadata exposure for the initial window. Observability evidence must still be treated as operational metadata with privacy significance, not as a harmless debug stream.
 
 ## Health and deployment verification
 

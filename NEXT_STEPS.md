@@ -4,10 +4,11 @@ The current product state and verification commands are in `README.md`. Point-in
 
 ## Current adoption state
 
-- The isolated-dev environment is provisioned and behaviorally evidenced at `dev.language.warpgogol.com`.
+- The isolated-dev environment is provisioned and behaviorally evidenced at `dev.language.warpgogol.com`, but it has not been refreshed with the integrated readiness-closure source.
 - Production infrastructure exists behind `language.warpgogol.com`, but it is infrastructure-only evidence from an older build. It is not a current-source production refresh, not production-traffic validation, and not consumer cutover.
 - The typed contract/client package is still semver `0.x` and must follow `RELEASING.md` before any npm publication or first public push.
 - The conservative production-control baseline is machine-visible through `/v1/capabilities`; it is not final operator-approved production capacity, cost, or abuse policy.
+- The operator has approved the initial production observability, rollback, fail-closed metering availability, and class-split shadow-diff dispositions recorded in `docs/evidence/operator-production-policy-decisions-2026-12-26.md`.
 
 ## Completed product milestones
 
@@ -18,19 +19,21 @@ The current product state and verification commands are in `README.md`. Point-in
 - encrypted one-shot artifact/reference input bundles are implemented and evidenced;
 - backend-aware admission controls, typed `429` metadata, backend cadence/circuit mechanics, serialized evaluation execution, bounded retry behavior, result/evidence byte caps, and machine-readable production-control disclosure are implemented;
 - controlled retention deletion efficacy and bounded backend-failure/privacy evidence exist for the explicitly tested failure classes;
-- measurement-only interactive `/v1/check` metering is implemented and evidenced; interactive frequency/cost enforcement remains honestly `not-configured`.
+- measurement-only interactive `/v1/check` metering is implemented and evidenced; interactive frequency/cost enforcement remains honestly `not-configured`;
+- production-readiness closure is integrated into `develop`, including release doctrine, tenant/service-token runbooks, rollback/operations doctrine, byte limits, cadence controls, and explicit observability configuration.
 
 ## Immediate next work
 
-1. Complete and integrate the current production-readiness closure session honestly, including full validation and control-plane spec synchronization.
-2. Perform the first public source push and npm publication only under `RELEASING.md`, including the full-history/tree secret scan and exact commit/tag/tarball traceability.
-3. Implement the Werkstatt input-bundle adapter and shadow usage lane in the separately authorized Werkstatt workstream; do not mutate Werkstatt from this product session.
-4. Refresh production Worker/Container/D1 state to the integrated current source only in the authorized production phase, applying migration `0002` before any metering-dependent deployment and recording preservation evidence.
-5. Rehearse consumer service-token rotation before cutover using `docs/runbooks/service-token-rotation.md`; production Werkstatt must use a distinct token and never provisioning/dev/probe credentials.
-6. Present the remaining operator decision package once evidence is ready: production observability posture, rollback posture, fail-closed metering availability posture, and consolidated disposition of editorially material shadow diffs.
-7. Implement semantic release diffing as a real product lane before authoritative release integration depends on it. The shadow-reconciliation schemas and fail-closed reference probe are evidence contracts, not that lane.
-8. Use representative measurements plus controlled production-shadow data to select final numeric production frequency/cost/capacity/abuse thresholds through a versioned policy revision.
-9. Consider cache-access/chunk-scheduling optimization only after correctness and adoption gates: cold utilization was 82.29%, warm utilization was 95.53%, and warm evaluations remain R2-operation bound.
+1. Perform the first public source push and npm publication only under `RELEASING.md`, including the full-history/tree secret scan and exact commit/tag/tarball traceability.
+2. Implement the Werkstatt input-bundle adapter and shadow usage lane in the separately authorized Werkstatt workstream; do not mutate Werkstatt from this product session.
+3. Refresh production Worker/Container/D1 state to the integrated current source only in the authorized production phase, applying migration `0002` before any metering-dependent deployment and recording preservation evidence.
+4. Rehearse consumer service-token rotation before cutover using `docs/runbooks/service-token-rotation.md`; production Werkstatt must use a distinct token and never provisioning/dev/probe credentials.
+5. Implement and verify the approved observability access posture in the production lane; keep the initial 100% logs/traces adoption-window posture, then perform the post-window trace-sampling review.
+6. Implement and rehearse the Werkstatt-side consumer rollback switch before authoritative cutover according to `docs/runbooks/production-rollback.md`.
+7. Resolve the still-gated shadow classes through evidence-backed review before cutover: positional identity ambiguity, missing matched text/segments, and `backend-no-longer-reports`; do not treat the accepted safe classes as consumer-specific final fingerprints.
+8. Implement semantic release diffing as a real product lane before authoritative release integration depends on it. The shadow-reconciliation schemas and fail-closed reference probe are evidence contracts, not that lane.
+9. Use representative measurements plus controlled production-shadow data to select final numeric production frequency/cost/capacity/abuse thresholds through a versioned policy revision.
+10. Consider cache-access/chunk-scheduling optimization only after correctness and adoption gates: cold utilization was 82.29%, warm utilization was 95.53%, and warm evaluations remain R2-operation bound.
 
 ## Explicit boundaries
 

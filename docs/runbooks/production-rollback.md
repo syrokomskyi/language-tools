@@ -1,19 +1,28 @@
-# Production rollback runbook skeleton
+# Production rollback runbook
 
-Status: **skeleton**. The rollback mechanism has been smoke-tested in isolated dev, but the production rollback policy is not final. This document deliberately leaves policy ownership and trigger thresholds for the guided operator rollback decision.
+Status: **operator-approved initial rollback policy**. The mechanical Worker rollback path has been smoke-tested in isolated dev. The Werkstatt-side consumer switch, production rehearsal, and post-cutover execution proof remain future adoption work; this document does not authorize improvising them during an incident.
 
-## Guided-decision fields not selected here
+## Operator-approved rollback posture
 
-The following must be decided explicitly before authoritative consumer cutover:
+- Accountable owner: the operator.
+- Execution: an operator-directed agent may perform the predefined mechanical rollback when an objective trigger below matches and privacy-safe evidence capture has started. No additional routine approval is required for that predefined execution.
+- First rollback layer after authoritative cutover: consumer-side rollback, restoring Werkstatt to its previous authoritative language-check path while that path is operationally supported.
+- Service-version rollback: only when the incident is tied to a Worker deployment regression and the target version is compatible with current D1 migrations, secrets, Durable Object/container shape, and Access posture.
+- No destructive data rollback: D1 rows, R2 objects, evidence artifacts, cache objects, and migration history are not deleted or rewound as routine rollback.
+- Cloudflare deployment safety checks are not bypassed merely for urgency. Any bypass requires fresh explicit operator approval after compatibility is understood.
+- The legacy path is a temporary rollback bridge, not a permanent second authority. Every rollback creates a remediation or re-cutover plan.
+- Evidence retention and post-rollback review are mandatory: capture privacy-safe facts first, preserve operational evidence, and complete the review within 24 hours.
 
-- rollback owner and approval path for production rollback execution;
-- objective rollback triggers and observation windows;
-- maximum tolerable consumer-impact duration;
-- whether rollback is consumer-only, service-version rollback, or both in each failure class;
-- whether any rollback may bypass Cloudflare deployment safety checks, and if so under whose approval;
-- evidence retention and post-rollback review requirements.
+## Objective triggers and initial timeboxes
 
-Until those decisions exist, this runbook is a safe mechanical skeleton, not approval to improvise production rollback during an incident.
+| Trigger                                                                                                                                                          | Required initial response                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirmed privacy or evidence-integrity event                                                                                                                    | stop authoritative/shadow consumer traffic immediately; capture evidence within 10 minutes; complete consumer rollback within 15 minutes |
+| Three consecutive authenticated health/probe failures over 15 minutes, or sustained typed `503`, `backend_unavailable`, or `metering_unavailable` for 15 minutes | complete consumer rollback within 15 minutes                                                                                             |
+| Reproducible service-caused coverage violation or operator-confirmed editorial regression                                                                        | complete consumer rollback within 15 minutes after confirmation                                                                          |
+| Runaway cost, container, or retry loop                                                                                                                           | stop consumer traffic first, then diagnose cost/container evidence; use service rollback only if tied to the deploy regression           |
+
+A service-version rollback, when applicable, has a 30-minute execution target after the decision. These triggers are the initial first-Werkstatt/warpgogol posture, not a final cross-tenant incident doctrine. Production-shadow evidence may tighten them through an explicit policy revision.
 
 ## Current pre-cutover rollback posture
 
@@ -64,7 +73,7 @@ After reviewing the dry-run, repeat the deployment creation without `--dry-run`.
 4. authenticated `GET /v1/health` returns HTTP 200 and `productRevision` matching the intended version id;
 5. a small synthetic authenticated capability/check probe behaves as expected when the rollback decision permits backend use.
 
-Do not use `--bypass-deployment-checks` merely because rollback is urgent. Secret, Durable Object, Container, or migration incompatibility must be understood first. Any bypass is a guided-decision/operator-approval case.
+Do not use `--bypass-deployment-checks` merely because rollback is urgent. Secret, Durable Object, Container, or migration incompatibility must be understood first. Any bypass is a fresh explicit operator-approval case.
 
 ## Migration and data compatibility rules
 
@@ -88,7 +97,7 @@ Do not use broad policy reconciliation as an incident reflex. Review the desired
 
 ## Consumer rollback after authoritative cutover
 
-After authoritative Werkstatt cutover, consumer rollback means restoring Werkstatt to its previous authoritative language-check path while that path still exists and is operationally supported. The exact consumer switch, owner, trigger, and verification steps belong to the guided rollback decision and the Werkstatt cutover runbook. Language Tools must not mutate Werkstatt or the legacy container as part of its own rollback mechanics.
+After authoritative Werkstatt cutover, consumer rollback means restoring Werkstatt to its previous authoritative language-check path while that path still exists and is operationally supported. The exact consumer switch and verification steps belong to the Werkstatt cutover runbook. Language Tools must not mutate Werkstatt or the legacy container as part of its own rollback mechanics.
 
 ## Completion checklist
 
@@ -99,5 +108,5 @@ A rollback is complete only when all applicable items are true:
 - authenticated health and any approved smoke probes pass;
 - no active evaluation is unknowingly stranded;
 - evidence facts are recorded without plaintext or secrets;
-- the incident is classified as consumer-only, service-version, Access/credential, migration-compatibility, backend/container, or platform;
-- follow-up work is explicit, including whether the rolled-forward version may be re-deployed.
+- the incident is classified as consumer-only, service-version, Access/credential, migration-compatibility, backend/container, privacy/evidence-integrity, editorial, cost/runaway, or platform;
+- follow-up work is explicit, including whether the rolled-forward version may be re-deployed and how re-cutover will be proven.
