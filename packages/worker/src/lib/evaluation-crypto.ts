@@ -1,3 +1,8 @@
+import {
+  canonicalJson as sharedCanonicalJson,
+  sha256Hex as sharedSha256Hex,
+} from "@warpgogol/language-tools";
+
 const ENVELOPE_SCHEMA = "language-tools/encrypted-input@1";
 export const INPUT_BUNDLE_ENVELOPE_SCHEMA = "language-tools/encrypted-input-bundle@1";
 const KEY_WRAP_AAD = "language-tools/input-key-wrap@1";
@@ -45,29 +50,8 @@ export type EncryptedPayload = {
 
 export type EvaluationPayloadPurpose = "input-control" | "input-chunk" | "chunk-result";
 
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
-}
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, canonicalize(entry)]),
-    );
-  }
-  return value;
-}
-
-export async function sha256Hex(value: string | Uint8Array): Promise<string> {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
-  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+export const canonicalJson = sharedCanonicalJson;
+export const sha256Hex = sharedSha256Hex;
 
 export function parseVersionedKeyBytes(material: string, keyName: string): Uint8Array<ArrayBuffer> {
   const [version, encoded] = material.split(".", 2);

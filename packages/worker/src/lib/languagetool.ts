@@ -3,6 +3,8 @@ import {
   LANGUAGETOOL_SERVER_VERSION,
   SYNC_CHECK_LIMITS,
   type Finding,
+  computeFindingFingerprint,
+  sha256Hex,
 } from "@warpgogol/language-tools";
 import { z } from "zod";
 import { serviceError } from "./service-error.js";
@@ -170,7 +172,7 @@ export async function bindCanonicalFinding(options: {
 }): Promise<Finding> {
   const { matchedTextHash, ...canonical } = options.finding;
   const end = canonical.offset + canonical.length;
-  const fingerprint = await findingFingerprint({
+  const fingerprint = await computeFindingFingerprint({
     tenantScope: options.tenantScope,
     documentId: options.documentId,
     segmentId: options.segmentId,
@@ -223,31 +225,4 @@ function normalizeCategory(categoryId: string | undefined, issueType: string | u
     return "style";
   }
   return "other";
-}
-
-async function findingFingerprint(parts: {
-  tenantScope: string;
-  documentId: string;
-  segmentId: string;
-  offsetStart: number;
-  offsetEnd: number;
-  ruleId: string;
-  matchedTextHash: string;
-}): Promise<string> {
-  const canonical = [
-    "language-tools/finding@1",
-    parts.tenantScope,
-    parts.documentId,
-    parts.segmentId,
-    String(parts.offsetStart),
-    String(parts.offsetEnd),
-    parts.ruleId,
-    parts.matchedTextHash,
-  ].join("\u001f");
-  return `ltf_${(await sha256Hex(canonical)).slice(0, 32)}`;
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
