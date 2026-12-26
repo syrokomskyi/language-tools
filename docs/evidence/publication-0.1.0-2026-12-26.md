@@ -145,6 +145,8 @@ artifacts/measurements/publication-post-integration-20261226T202511Z/
 
 Important files include validation logs, the redacted secret-scan verdict, public git-ref verification, clean-export build output, npm pack/publish output, tarball inspection, registry metadata, registry-download digest verification, and the install/import smoke output. These are machine-local evidence artifacts, not package inputs.
 
+Managed documentation-session validation/build output for this evidence lane is preserved byte-identically under `artifacts/session-archives/auto-session-261226-01-publication-evidence/` with `SHA256SUMS.txt` before session-worktree teardown.
+
 ## Result and remaining adoption boundary
 
 `@warpgogol/language-tools@0.1.0` is publicly visible on npm, and exact source commit `047f9534614cdf91101f4751e9dd785d65d53807` is publicly visible on `develop` with annotated tag `v0.1.0`.
