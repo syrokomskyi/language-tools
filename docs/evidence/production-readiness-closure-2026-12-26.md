@@ -171,6 +171,8 @@ pnpm provision:prod              pass in dry-run planning mode
 
 Validation artifact digests:
 
+Paths in the table are the original session-relative validation paths. After Forge session teardown, byte-identical preserved copies live under `artifacts/session-archives/auto-session-261226-01-production-readiness/` in the primary checkout (for example, `artifacts/measurements/x` is preserved as `artifacts/session-archives/auto-session-261226-01-production-readiness/artifacts/measurements/x`). The hashes apply to those preserved file bytes.
+
 | Artifact                                                                                                        | SHA-256                                                            |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `artifacts/measurements/production-readiness-closure-20261226/summary.log`                                      | `d35dad2d52ad2d50cf996a04bb49a898f7c7824190c3c62cff2e2bc6a86c6c4d` |
