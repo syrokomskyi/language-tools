@@ -3,6 +3,13 @@ export const CLIENT_VERSION = "0.1.0";
 export const LANGUAGETOOL_SERVER_VERSION = "6.8";
 export const LANGUAGETOOL_UPSTREAM_COMMIT = "e807fcde6a6506191e1470744d2345da28c26be6";
 export const BACKEND_SECURITY_OVERLAY_REVISION = "secoverlay-1";
+export const BACKEND_BUILD_REVISION = "backend-build-1";
+export const BACKEND_INVENTORY_REVISION = "languagetool-backend-inventory-1";
+export const RULE_SELECTION_REVISION = "languagetool-default-rules-1";
+export const CAPABILITY_MATRIX_REVISION = "capability-matrix-1";
+export const NORMALIZATION_SEMANTICS_REVISION = "unicode-identity-1";
+export const SEGMENTATION_SEMANTICS_REVISION = "segment-atomic-1";
+export const CACHE_PARTITION_REVISION = "cache-2";
 export const CAPABILITY_REVISION =
   "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2";
 

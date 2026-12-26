@@ -3,6 +3,7 @@ import {
   EVALUATION_LIMITS,
   evaluationCreateRequestSchema,
   evaluationInputArtifactCreateRequestSchema,
+  computeCapabilityCompositionDigest,
   type EditorialPolicy,
   type EvaluationCoverageFact,
   type EvaluationCreateRequest,
@@ -374,6 +375,7 @@ export async function buildEvaluationEvidence(options: {
     provenance: {
       backend: "languagetool",
       capabilityRevision: CAPABILITY_REVISION,
+      capabilityCompositionDigest: await computeCapabilityCompositionDigest(),
       productRevision: options.productRevision,
       bundleRevision: options.control.bundleRevision,
       corpusSchema: options.control.corpusSchema,

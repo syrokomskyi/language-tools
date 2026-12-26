@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   evaluationCreateRequestSchema,
+  evaluationEvidenceSchema,
+  computeCapabilityCompositionDigest,
   EVALUATION_LIMITS,
   type EvaluationCreateRequest,
   type InputBundle,
@@ -227,6 +229,10 @@ describe("analyzeEvaluationBundle", () => {
     expect(evidence.findings).toHaveLength(1);
     expect(evidence.findings[0].finding.rule.id).toBe("UPPERCASE_SENTENCE_START");
     expect(evidence.baselineDiff.counts.newFindings).toBe(1);
+    expect(evidence.provenance.capabilityCompositionDigest).toBe(
+      await computeCapabilityCompositionDigest(),
+    );
+    expect(evaluationEvidenceSchema.safeParse(evidence).success).toBe(true);
     expect(evidence.verdict.status).toBe("fail-closed");
   });
 

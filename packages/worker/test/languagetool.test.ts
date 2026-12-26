@@ -23,6 +23,7 @@ describe("languageToolRequestBody", () => {
     const params = new URLSearchParams(body);
     expect(params.get("text")).toBe("Das ist öäü.");
     expect(params.get("language")).toBe("de-DE");
+    expect([...params.keys()].sort()).toEqual(["language", "text"]);
   });
 });
 

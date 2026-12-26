@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { capabilityCompositionSchema } from "./capability.js";
 import { DETAIL_LEVELS, LANGUAGE_STATUSES } from "./constants.js";
 
 export const languageCodeSchema = z
@@ -179,6 +180,10 @@ export const capabilitiesResponseSchema = z.object({
   schema: z.literal("language-tools/capabilities@1"),
   generatedAt: z.string(),
   capabilityRevision: z.string(),
+  capabilityComposition: z.strictObject({
+    digest: sha256DigestSchema,
+    inputs: capabilityCompositionSchema,
+  }),
   languages: z.array(capabilityLanguageSchema),
 });
 
@@ -496,6 +501,7 @@ export const evaluationEvidenceSchema = z.object({
   provenance: z.object({
     backend: z.literal("languagetool"),
     capabilityRevision: z.string(),
+    capabilityCompositionDigest: sha256DigestSchema.optional(),
     productRevision: z.string(),
     bundleRevision: z.string(),
     corpusSchema: z.string(),

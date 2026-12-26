@@ -105,7 +105,7 @@ async function routeRequest(
 
   if (url.pathname === "/v1/capabilities") {
     requireMethod(request, "GET");
-    return jsonResponse(capabilitiesDocument());
+    return jsonResponse(await capabilitiesDocument());
   }
 
   if (url.pathname === "/v1/check") {

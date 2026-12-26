@@ -3,6 +3,7 @@ import {
   CAPABILITY_REVISION,
   CONTRACT_VERSION,
   LANGUAGETOOL_SERVER_VERSION,
+  NORMALIZATION_SEMANTICS_REVISION,
   PRODUCTION_CONTROL_LIMITS,
   SYNC_CHECK_LIMITS,
   type CheckRequest,
@@ -45,7 +46,6 @@ const CHUNK_CACHE_PAYLOAD_SCHEMA = "language-tools/chunk-analysis-cache-findings
 const CHUNK_CACHE_AAD_SCHEMA = "language-tools/chunk-analysis-cache-aad@1";
 const CHUNK_CACHE_CONTENT_FORM = "evaluation-input-chunk-canonical-json-1";
 const CACHE_ENCRYPTION_KEY_INFO = "language-tools/cache-encryption-key@1";
-const NORMALIZED_TEXT_FORM = "unicode-identity-1";
 
 export type SegmentAnalysisInput = {
   documentId: string;
@@ -83,7 +83,7 @@ type SegmentCacheDescriptor = {
     profile: "proofread";
     policyDigest: string;
     segmentKind: string | null;
-    normalizedTextForm: typeof NORMALIZED_TEXT_FORM;
+    normalizedTextForm: typeof NORMALIZATION_SEMANTICS_REVISION;
     normalizedTextDigest: string;
   };
   objectKey: string;
@@ -158,7 +158,7 @@ const cacheArtifactSchema = z.strictObject({
     profile: z.literal("proofread"),
     policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
     segmentKind: z.string().nullable(),
-    normalizedTextForm: z.literal(NORMALIZED_TEXT_FORM),
+    normalizedTextForm: z.literal(NORMALIZATION_SEMANTICS_REVISION),
     normalizedTextDigest: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   analysis: z.strictObject({
@@ -542,7 +542,7 @@ async function describeSegmentCacheKey(options: {
   );
   const normalizedTextDigest = await hmacSha256Hex(
     options.keyBytes,
-    [NORMALIZED_TEXT_FORM, options.item.segment.text].join("\u001f"),
+    [NORMALIZATION_SEMANTICS_REVISION, options.item.segment.text].join("\u001f"),
   );
   const keyInputs: SegmentCacheDescriptor["keyInputs"] = {
     schema: CACHE_KEY_SCHEMA,
@@ -554,7 +554,7 @@ async function describeSegmentCacheKey(options: {
     profile: "proofread",
     policyDigest: options.policyDigest,
     segmentKind: options.item.segment.kind ?? null,
-    normalizedTextForm: NORMALIZED_TEXT_FORM,
+    normalizedTextForm: NORMALIZATION_SEMANTICS_REVISION,
     normalizedTextDigest,
   };
   const cacheKeyDigest = await hmacSha256Hex(options.keyBytes, canonicalJson(keyInputs));

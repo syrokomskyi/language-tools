@@ -1,4 +1,5 @@
 export * from "./client.js";
+export * from "./capability.js";
 export * from "./constants.js";
 export * from "./conformance.js";
 export * from "./crypto.js";
