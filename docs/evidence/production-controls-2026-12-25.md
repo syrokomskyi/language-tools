@@ -4,6 +4,8 @@ Status: **isolated-dev control-baseline evidence; not an operator-approved produ
 
 This document records the first enforced rolling tenant evaluation-frequency controls and backend circuit breaker, plus isolated-dev proof that both controls produce typed rejection/recovery behavior.
 
+Superseding note added on 2026-12-26: result/evidence byte limits, backend burst/sustained cadence machinery, machine-readable production-control disclosure, and the remaining local/unit/dry-run readiness closure are now recorded in `production-readiness-closure-2026-12-26.md`. The numeric baseline remains non-final exactly as stated here.
+
 ## Boundary
 
 - Environment mutated remotely: isolated development only at `dev.language.warpgogol.com`.
