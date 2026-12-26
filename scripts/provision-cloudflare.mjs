@@ -249,7 +249,9 @@ async function main() {
   const teamDomain = accessTeamDomain(authDomain);
 
   const tokenOutcome = await ensureServiceToken({ rotateSecret, reconcile });
-  const policyOutcome = ensurePolicy(tokenOutcome.token, { reconcile });
+  const policyOutcome = ensurePolicy(tokenOutcome.token, tokenOutcome.consumerTokens, {
+    reconcile,
+  });
   const appOutcome = ensureApplication(policyOutcome.policy, { reconcile });
   const workerSecretsOutcome = await ensureWorkerSecrets();
 
@@ -262,6 +264,7 @@ async function main() {
     authDomain,
     teamDomain,
     serviceToken: publicTokenFacts(tokenOutcome.token),
+    consumerServiceTokens: tokenOutcome.consumerTokens.map(publicTokenFacts),
     serviceTokenSecret: tokenOutcome.secretArtifact ?? {
       status: tokenOutcome.secretAvailable ? "available-local-artifact" : "unavailable",
       path: tokenOutcome.secretAvailable ? secretEnvPath : undefined,
@@ -353,6 +356,8 @@ function desiredPlan() {
       name: config.policyName,
       decision: "non_identity",
       include: [{ service_token: { token_id: tokenIdPlaceholder } }],
+      additionalConsumers:
+        "tagged consumer tokens with product/environment/consumer tags are preserved in the exact Service Auth policy during reconciliation",
     },
     application: applicationBody(policyIdPlaceholder),
     d1Database: {
@@ -549,6 +554,7 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
 
   return {
     token,
+    consumerTokens: taggedConsumerTokens(tokens, token),
     change,
     clientId: token.client_id,
     clientSecret,
@@ -557,6 +563,20 @@ async function ensureServiceToken({ rotateSecret: shouldRotate, reconcile: canRe
     rotationOverlapExpiresAt,
     warnings,
   };
+}
+
+function taggedConsumerTokens(tokens, bootstrapToken) {
+  return tokens
+    .filter(
+      (entry) =>
+        entry.id !== bootstrapToken.id &&
+        entry.enabled !== false &&
+        entry.tags?.product === "language-tools" &&
+        entry.tags?.environment === config.environment &&
+        typeof entry.tags?.consumer === "string" &&
+        /^[a-z0-9][a-z0-9-]*$/.test(entry.tags.consumer),
+    )
+    .sort((left, right) => String(left.name).localeCompare(String(right.name)));
 }
 
 function completeRotationOverlap(tokenOutcome, verification) {
@@ -600,12 +620,16 @@ function completeRotationOverlap(tokenOutcome, verification) {
   }
 }
 
-function ensurePolicy(token, { reconcile: canReconcile }) {
+function ensurePolicy(token, consumerTokens, { reconcile: canReconcile }) {
   const policies = cfListAll(["zero-trust", "access", "policies", "list"]);
   const desired = {
     name: config.policyName,
     decision: "non_identity",
-    include: [{ service_token: { token_id: token.id } }],
+    include: normalizeRuleList(
+      [token, ...consumerTokens].map((entry) => ({
+        service_token: { token_id: entry.id },
+      })),
+    ),
   };
   let policy = policies.find((entry) => entry.name === config.policyName);
   let change = "unchanged";
@@ -757,12 +781,14 @@ function canonicalize(value) {
 }
 
 function normalizeRuleList(rules) {
-  return (rules ?? []).map((rule) => {
-    if (rule.service_token) {
-      return { service_token: { token_id: rule.service_token.token_id } };
-    }
-    return rule;
-  });
+  return (rules ?? [])
+    .map((rule) => {
+      if (rule.service_token) {
+        return { service_token: { token_id: rule.service_token.token_id } };
+      }
+      return rule;
+    })
+    .sort((left, right) => canonicalJson(left).localeCompare(canonicalJson(right)));
 }
 
 function ensureD1Database() {
