@@ -8,7 +8,7 @@ import { parse as parseYaml } from "yaml";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const defaultTokenEnv = `${root}/artifacts/provisioning/dev-service-token.env`;
-const APPROVED_NEW_FINDING_CLASSES = {
+const DOCUMENTED_NEW_FINDING_CLASSES = {
   UPPERCASE_SENTENCE_START: "segment-atomic-sentence-context",
   COMMA_PARENTHESIS_WHITESPACE: "segment-atomic-punctuation-context",
   ALT_SPELLING: "uk-spelling-standard-diff",
@@ -808,12 +808,12 @@ function buildDiffEntries(options) {
       });
       continue;
     }
-    const approvedClass = APPROVED_NEW_FINDING_CLASSES[finding.rule.id];
-    if (approvedClass) {
+    const documentedClass = DOCUMENTED_NEW_FINDING_CLASSES[finding.rule.id];
+    if (documentedClass) {
       entries.push({
         ...common,
         class: "expected-semantic-diff",
-        classification: approvedClass,
+        classification: documentedClass,
         reason:
           "The new finding is explained by a documented LanguageTool 6.8 or segment-atomic semantic difference and requires operator acceptance.",
       });
