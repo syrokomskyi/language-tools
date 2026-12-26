@@ -22,6 +22,7 @@ export const migrationArtifactReferenceSchema = z.strictObject({
 
 export const shadowReconciliationSubjectSchema = z.strictObject({
   tenantNamespace: tenantNamespaceSchema,
+  accessConsumerDigest: sha256DigestSchema.optional(),
   systemId: z.string().min(1).max(256).optional(),
   bundleRevision: z.string().min(1).max(256).optional(),
   evaluationId: z.string().min(1).max(128).optional(),

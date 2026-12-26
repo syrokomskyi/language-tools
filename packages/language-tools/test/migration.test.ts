@@ -96,6 +96,7 @@ describe("shadow reconciliation contracts", () => {
       generatedAt: "2026-12-26T00:00:00.000Z",
       subject: {
         tenantNamespace: "warpgogol",
+        accessConsumerDigest: digest("f"),
         systemId: "warpgogol",
         bundleRevision: "bundle-1",
         evaluationId: "eval_test",

@@ -106,6 +106,7 @@ if (originalSummary.digests.bundle !== evidence.inputDigests.bundle) {
 
 const accessConsumerId = await readAccessConsumerId(resolve(options.tokenEnv ?? defaultTokenEnv));
 const tenantScope = `${accessConsumerId}\u001f${createRequest.tenantNamespace}`;
+const accessConsumerDigest = `sha256:${await sha256Hex(accessConsumerId)}`;
 const evidenceArtifactDigest = `sha256:${await sha256Hex(evidenceBytes)}`;
 const baselineArtifactDigest = `sha256:${await sha256Hex(baselineBytes)}`;
 const configArtifactDigest = `sha256:${await sha256Hex(configBytes)}`;
@@ -195,6 +196,7 @@ const exceptionLedger = migrationExceptionLedgerSchema.parse({
   generatedAt,
   subject: {
     tenantNamespace: createRequest.tenantNamespace,
+    accessConsumerDigest,
     systemId: options.systemId,
     bundleRevision: options.bundleRevision,
     evaluationId: evidence.evaluationId,
@@ -227,6 +229,7 @@ const report = shadowReconciliationReportSchema.parse({
   generatedAt,
   subject: {
     tenantNamespace: createRequest.tenantNamespace,
+    accessConsumerDigest,
     systemId: options.systemId,
     bundleRevision: options.bundleRevision,
     evaluationId: evidence.evaluationId,
