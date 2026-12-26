@@ -31,7 +31,7 @@ if (!options.baseUrl || !options.output) {
   process.exit(2);
 }
 
-const runId = new Date().toISOString().replaceAll(":", "").replaceAll(".", "-");
+const runId = new Date().toISOString().replaceAll(":", "").replaceAll(".", "-").toLowerCase();
 const probeToken = randomBytes(6).toString("hex");
 const tenantNamespace = options.tenant ?? `interactive-metering-proof-${runId}`;
 const databaseName = options.databaseName ?? "language-tools-dev-evaluations";
