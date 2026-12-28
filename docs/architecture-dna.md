@@ -6,11 +6,11 @@ This document records the stable architectural invariants ("DNA") for the Langua
 
 ## DNA-1 · Tenant-safe opaque evaluation boundary
 
-Consumer-supplied document and unit identities are opaque to Language Tools. Evaluation, cache, artifacts, and evidence are isolated by tenant scope, and the service must not infer producer layout, routes, DOM structure, or business meaning from opaque identifiers. Foundational invariant adopted from the confirmed Language Tools product design.
+Consumer-supplied document and segment identities are opaque to Language Tools. Evaluation, cache, artifacts, and evidence are isolated by tenant scope, and the service must not infer producer layout, routes, DOM structure, or business meaning from opaque identifiers. Foundational invariant adopted from the confirmed Language Tools product design.
 
-## DNA-2 · Deterministic semantic-unit-atomic evaluation
+## DNA-2 · Deterministic segment-atomic evaluation
 
-A finding for a semantic text unit must not depend on batch composition, chunking, ordering, concurrency, or cache state. Chunking and caching are execution optimizations only and must preserve the same canonical per-unit findings. This is the semantic-unit continuation of the confirmed segment-atomic product invariant; “segment” in historical evidence means the predecessor transport unit.
+A finding for a segment must not depend on batch composition, chunking, ordering, concurrency, or cache state. Chunking and caching are execution optimizations only and must preserve the same canonical per-segment findings. Foundational invariant adopted from the confirmed Language Tools product design.
 
 ## DNA-3 · Plaintext-minimized durable evidence
 
