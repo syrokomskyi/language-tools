@@ -42,7 +42,7 @@ export const analysisProfileMatrixEntrySchema = z.strictObject({
 
 export const analysisProfileMatrixSchema = z.strictObject({
   schema: z.literal(ANALYSIS_PROFILE_MATRIX_SCHEMA),
-  revision: z.literal(ANALYSIS_PROFILE_MATRIX_REVISION),
+  matrixRevision: z.literal(ANALYSIS_PROFILE_MATRIX_REVISION),
   backendAudit: z.strictObject({
     languageToolVersion: z.literal(LANGUAGETOOL_SERVER_VERSION),
     upstreamCommit: z.literal(LANGUAGETOOL_UPSTREAM_COMMIT),
@@ -61,7 +61,7 @@ const sentenceCompletionReason =
 
 export const ANALYSIS_PROFILE_MATRIX: AnalysisProfileMatrix = {
   schema: ANALYSIS_PROFILE_MATRIX_SCHEMA,
-  revision: ANALYSIS_PROFILE_MATRIX_REVISION,
+  matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION,
   backendAudit: {
     languageToolVersion: LANGUAGETOOL_SERVER_VERSION,
     upstreamCommit: LANGUAGETOOL_UPSTREAM_COMMIT,
@@ -152,7 +152,15 @@ function validateAnalysisProfileMatrixStructure(matrix: AnalysisProfileMatrix): 
   }
 }
 
-validateAnalysisProfileMatrixStructure(ANALYSIS_PROFILE_MATRIX);
+let matrixStructureValidated = false;
+
+function ensureAnalysisProfileMatrixStructure(): void {
+  if (matrixStructureValidated) {
+    return;
+  }
+  validateAnalysisProfileMatrixStructure(ANALYSIS_PROFILE_MATRIX);
+  matrixStructureValidated = true;
+}
 
 const disabledRuleIndex = new Map<string, readonly string[]>();
 for (const entry of ANALYSIS_PROFILE_MATRIX.entries) {
@@ -183,6 +191,7 @@ let inventoryValidationPromise: Promise<void> | undefined;
  */
 export function validateAnalysisProfileMatrix(): Promise<void> {
   inventoryValidationPromise ??= (async () => {
+    ensureAnalysisProfileMatrixStructure();
     const digest = `sha256:${await sha256Hex(canonicalJson(LANGUAGETOOL_RULE_INVENTORY))}`;
     if (digest !== ANALYSIS_PROFILE_MATRIX.backendAudit.ruleInventoryDigest) {
       throw new Error(

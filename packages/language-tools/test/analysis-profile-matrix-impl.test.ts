@@ -18,7 +18,7 @@ describe("analysis-profile matrix implementation regression", () => {
 
   it("contains only exact sorted fragment suppressions in revision 1", () => {
     expect(ANALYSIS_PROFILE_MATRIX.schema).toBe(ANALYSIS_PROFILE_MATRIX_SCHEMA);
-    expect(ANALYSIS_PROFILE_MATRIX.revision).toBe(ANALYSIS_PROFILE_MATRIX_REVISION);
+    expect(ANALYSIS_PROFILE_MATRIX.matrixRevision).toBe(ANALYSIS_PROFILE_MATRIX_REVISION);
     expect(ANALYSIS_PROFILE_MATRIX.entries).toHaveLength(3);
     expect(ANALYSIS_PROFILE_MATRIX.entries.map((entry) => entry.ruleId)).toEqual([
       "UPPERCASE_SENTENCE_START",
