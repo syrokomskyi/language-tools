@@ -436,7 +436,7 @@ export async function analyzeEvaluationBundle(options: {
   for (const chunk of chunks) {
     chunkResults.push(
       await analyzeEvaluationChunk({
-        tenantScope: `${options.accessConsumerId}${options.tenantNamespace}`,
+        tenantScope: `${options.accessConsumerId}\u001f${options.tenantNamespace}`,
         policy: options.bundle.policy,
         chunk,
         ctx: options.ctx,

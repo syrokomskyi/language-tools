@@ -106,7 +106,7 @@ function compareCodeUnitStrings(left: string, right: string): number {
 }
 
 function entrySortKey(entry: AnalysisProfileMatrixEntry): string {
-  return `${entry.profile}${entry.lang}${entry.ruleId}`;
+  return `${entry.profile}\u001f${entry.lang}\u001f${entry.ruleId}`;
 }
 
 function validateAnalysisProfileMatrixStructure(matrix: AnalysisProfileMatrix): void {
@@ -136,7 +136,7 @@ function validateAnalysisProfileMatrixStructure(matrix: AnalysisProfileMatrix): 
         `analysis-profile matrix rule ${entry.ruleId} is absent from audited ${entry.lang} inventory`,
       );
     }
-    const disabledKey = `${entry.profile}${entry.lang}`;
+    const disabledKey = `${entry.profile}\u001f${entry.lang}`;
     const nextCount = (disabledCounts.get(disabledKey) ?? 0) + 1;
     if (nextCount > ANALYSIS_PROFILE_DISABLED_RULES_LIMIT) {
       throw new Error(
@@ -167,7 +167,7 @@ ensureAnalysisProfileMatrixStructure();
 
 const disabledRuleIndex = new Map<string, readonly string[]>();
 for (const entry of ANALYSIS_PROFILE_MATRIX.entries) {
-  const key = `${entry.profile}${entry.lang}`;
+  const key = `${entry.profile}\u001f${entry.lang}`;
   const current = disabledRuleIndex.get(key) ?? [];
   disabledRuleIndex.set(key, [...current, entry.ruleId].sort(compareCodeUnitStrings));
 }
@@ -182,7 +182,7 @@ export function analysisProfileDisabledRules(
   profile: "prose" | "fragment",
   lang: string,
 ): readonly string[] {
-  return disabledRuleIndex.get(`${profile}${lang}`) ?? [];
+  return disabledRuleIndex.get(`${profile}\u001f${lang}`) ?? [];
 }
 
 let inventoryValidationPromise: Promise<void> | undefined;

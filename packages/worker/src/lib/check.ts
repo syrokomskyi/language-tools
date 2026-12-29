@@ -67,7 +67,7 @@ export async function executeCheck(options: {
 }): Promise<CheckResponse> {
   const detailLevel = options.request.detailLevel ?? "minimal";
   const env = options.env;
-  const tenantScope = `${options.accessConsumerId}${options.request.tenantNamespace}`;
+  const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
   const coverageFacts: CoverageFact[] = [];
   const analyzable: Array<{
     unit: CheckRequest["units"][number];
