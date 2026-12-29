@@ -1,12 +1,13 @@
 ---
 id: RFC-0002
 title: "Define analysis-profile rule treatment and unit-scoped editorial policy"
-status: draft
+status: accepted
 kind: contract
 scope: workspace
 owners:
   - architecture
-reviewers: []
+reviewers:
+  - human:andrii-syrokomskyi
 createdAt: 2026-12-28
 updatedAt: 2026-12-29
 enhancedAt: 2026-12-28
