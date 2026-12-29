@@ -7,9 +7,32 @@ import { analyzeEvaluationBundle } from "../src/lib/evaluation-engine.js";
 // policy compares the untruncated backend match reconstructed from the unit
 // text and UTF-16 span, never the display-truncated public matchedText prefix.
 function backendWithMatch(length: number) {
-  const ctx = { exports: { LanguageToolBackend: { getByName: () => ({ proxyLanguageToolCheck: async () => {
-    return { ok: true, status: 200, body: JSON.stringify({ software: { version: "6.8" }, matches: [{ message: "Long match", offset: 0, length, rule: { id: "SPELLING" }, replacements: [] }] }) };
-  } }) } } } as unknown as ExecutionContext;
+  const ctx = {
+    exports: {
+      LanguageToolBackend: {
+        getByName: () => ({
+          proxyLanguageToolCheck: async () => {
+            return {
+              ok: true,
+              status: 200,
+              body: JSON.stringify({
+                software: { version: "6.8" },
+                matches: [
+                  {
+                    message: "Long match",
+                    offset: 0,
+                    length,
+                    rule: { id: "SPELLING" },
+                    replacements: [],
+                  },
+                ],
+              }),
+            };
+          },
+        }),
+      },
+    },
+  } as unknown as ExecutionContext;
   return { ctx };
 }
 
@@ -19,7 +42,17 @@ function bundleWith(term: string | undefined, text: string) {
     bundleRevision: "impl-regression",
     tenantNamespace: "impl",
     createdAt: "2026-12-29T10:00:00Z",
-    corpus: { schema: "inventory@1", documents: [{ documentId: "catalog", unitRegistryRevision: "registry:impl", lang: "de", units: [{ unitId: "action.long", text, unitKind: "action", analysisProfile: "fragment" }] }] },
+    corpus: {
+      schema: "inventory@1",
+      documents: [
+        {
+          documentId: "catalog",
+          unitRegistryRevision: "registry:impl",
+          lang: "de",
+          units: [{ unitId: "action.long", text, unitKind: "action", analysisProfile: "fragment" }],
+        },
+      ],
+    },
     policy: {
       schema: "language-tools/editorial-policy@2",
       allowTerms: term === undefined ? [] : [{ term, reason: "exact exception" }],
@@ -31,7 +64,10 @@ function bundleWith(term: string | undefined, text: string) {
   });
 }
 
-async function evaluate(bundle: ReturnType<typeof bundleWith>, lab: ReturnType<typeof backendWithMatch>) {
+async function evaluate(
+  bundle: ReturnType<typeof bundleWith>,
+  lab: ReturnType<typeof backendWithMatch>,
+) {
   return analyzeEvaluationBundle({
     evaluationId: "impl-probe",
     tenantNamespace: "impl",
