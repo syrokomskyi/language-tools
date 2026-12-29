@@ -1,0 +1,35 @@
+id: session-20261229-0904.decisions
+queue: session-20261229-0904
+createdAt: 2026-12-29
+baseline:
+  capturedAt: 2026-12-29T10:10:00Z
+  failures: []
+policies: []
+items:
+  - id: Q-1
+    doc: RFC-0001
+    stage: plan
+    question: Does this product wave run the dp7 producer extraction/evaluation
+      pilot itself?
+    resolutionPath: codebase
+    options: []
+    status: auto-resolved
+    answer: No. This wave implements the Language Tools service/package contracts
+      and measurement tooling only; dp7 producer extraction and the credentialed
+      pilot remain Werkstatt RFC-1704/1705/1706 work after the package is
+      published, matching the RFC non-goals and cross-product rollout
+      dependency.
+    answeredAt: 2026-12-29
+  - id: Q-2
+    doc: RFC-0001
+    stage: plan
+    question: What happens to positional shadow-migration and Werkstatt @1
+      input-builder tooling in the clean break?
+    resolutionPath: convention
+    options: []
+    status: auto-resolved
+    answer: "Positional migration/tooling is retired rather than adapted: the RFC
+      forbids automatic migration and compatibility paths, producer-side
+      semantic projection belongs to Werkstatt, and target-state Language Tools
+      measurement/probe tooling must emit or consume only @2 artifacts."
+    answeredAt: 2026-12-29

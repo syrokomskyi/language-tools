@@ -1,0 +1,9 @@
+id: session-20261229-0904
+createdAt: 2026-12-29
+packagesImpacted:
+  - packages/language-tools
+  - packages/worker
+  - packages/measure
+items:
+  - id: RFC-0001
+  - id: RFC-0002
