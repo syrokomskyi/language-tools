@@ -48,7 +48,7 @@ verificationTier: standard
 acceptance:
   - probe: test
     criterion: AC-1
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -69,7 +69,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-2
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -90,7 +90,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-3
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -111,7 +111,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-4
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -122,7 +122,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-5
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -133,37 +133,37 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-6
-    file: "packages/worker/src/lib/segment-analysis.test.ts"
+    file: "packages/worker/test/segment-analysis.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-7
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-8
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-9
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-10
-    file: "packages/worker/src/lib/evaluation-engine.test.ts"
+    file: "packages/worker/test/evaluation-engine.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-11
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -220,7 +220,7 @@ The initial closed `analysisProfile` vocabulary is intentionally minimal:
 - `prose` — a complete sentence or complete sequence of sentences forming a passage;
 - `fragment` — an intentional standalone label, title, heading, control string, or other non-passage unit.
 
-Non-linguistic and intentional verbatim units are not valid evaluation units. They are represented in asynchronous input bundles only as aggregate `excludedUnits` accounting: counts, typed exclusion classes, and canonical digests. Their plaintext is not submitted to Language Tools. The producer computes one SHA-256 text digest per excluded unit over its exact UTF-8 text, then computes class and total digests over canonical JSON entries containing `documentId`, `unitId`, `unitKind`, `exclusionClass`, language, and text digest. Digests use the `sha256:` prefixed hexadecimal contract already used by the typed package. `excludedUnits` accounting is stored per document; bundle-level and evidence-level totals are derived by deterministic aggregation rather than duplicated as independently mutable totals. The canonicalization and digest helper is owned and exported by the `@warpgogol/language-tools` package so producer and service recompute byte-identical accounting instead of maintaining parallel mirrors.
+Non-linguistic and intentional verbatim units are not valid evaluation units. They are represented in asynchronous input bundles only as aggregate `excludedUnits` accounting: counts, typed exclusion classes, and canonical digests. Exclusion class values are producer-owned closed-registry typed metadata governed by the same producer registry revision as `unitKind`; Language Tools validates syntax and accounting consistency but does not invent or reinterpret classes. Their plaintext is not submitted to Language Tools. The producer computes one SHA-256 text digest per excluded unit over its exact UTF-8 text, then computes class and total digests over canonical JSON entries containing `documentId`, `unitId`, `unitKind`, `exclusionClass`, language, and text digest. Digests use the `sha256:` prefixed hexadecimal contract already used by the typed package. `excludedUnits` accounting is stored per document; bundle-level and evidence-level totals are derived by deterministic aggregation rather than duplicated as independently mutable totals. The canonicalization and digest helper is owned and exported by the `@warpgogol/language-tools` package so producer and service recompute byte-identical accounting instead of maintaining parallel mirrors.
 
 The contract is strict and fail-closed. Opaque identifiers are non-empty strings of at most 256 characters without ASCII control characters or whitespace; producers should use lowercase dot/kebab semantic keys, but Language Tools does not interpret their structure. Unknown fields, unknown profiles, missing effective language, missing `unitRegistryRevision`, duplicate `unitId` values within a document, empty text, and malformed exclusion accounting are validation errors. Language Tools does not infer a missing profile, repair a producer identity, or guess whether a unit is prose.
 
@@ -272,7 +272,7 @@ interface ExcludedUnitsAccounting {
   count: number;
   digest: string;
   classes: Array<{
-    classId: string;
+    exclusionClass: string;
     count: number;
     digest: string;
   }>;
@@ -394,17 +394,17 @@ Cost and latency measurements from `@1` remain historical measurements of the ol
 
 ## Acceptance criteria
 
-- [ ] AC-1: WHEN a consumer submits interactive check input, THEN THE schema SHALL require `language-tools/check-request@2` (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-2: WHEN a document contains evaluated units, THEN THE schema SHALL require a unique non-empty `unitId` for every unit in that document (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-3: WHEN a unit is evaluated, THEN THE schema SHALL require an explicit `analysisProfile` whose value is `prose` or `fragment` (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-4: WHEN a producer omits inventory-only units from evaluation, THEN THE asynchronous input bundle SHALL represent them only through consistent `excludedUnits` counts, classes, and digests (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-5: WHEN input contains unknown fields, malformed exclusion accounting, duplicate identities, or no effective language, THEN THE schema SHALL reject the complete input without partial evaluation (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-6: WHEN locator metadata is present, THEN THE implementation SHALL exclude it from cache identity, finding identity, editorial-policy matching (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
-- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL identify evaluated text through `unitId` rather than DOM position or positional segment identity (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-8: WHEN a consumer submits the retired `@1` shape, THEN THE schema SHALL reject the complete input (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-9: WHEN a document is validated, THEN THE schema SHALL require a non-empty bounded `unitRegistryRevision` value (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-10: WHEN evaluation evidence is emitted, THEN THE evidence SHALL carry `unitRegistryRevision` as opaque producer provenance (evidence: test:packages/worker/src/lib/evaluation-engine.test.ts)
-- [ ] AC-11: WHEN asynchronous evaluation input is submitted, THEN THE schema SHALL require `language-tools/input-bundle@2` with a `language-tools/evaluation-baseline@2` baseline object (evidence: test:packages/language-tools/src/schemas.test.ts)
+- [ ] AC-1: WHEN a consumer submits interactive check input, THEN THE schema SHALL require `language-tools/check-request@2` (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-2: WHEN a document contains evaluated units, THEN THE schema SHALL require a unique non-empty `unitId` for every unit in that document (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-3: WHEN a unit is evaluated, THEN THE schema SHALL require an explicit `analysisProfile` whose value is `prose` or `fragment` (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-4: WHEN a producer omits inventory-only units from evaluation, THEN THE asynchronous input bundle SHALL represent them only through consistent `excludedUnits` counts, classes, and digests (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-5: WHEN input contains unknown fields, malformed exclusion accounting, duplicate identities, or no effective language, THEN THE schema SHALL reject the complete input without partial evaluation (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-6: WHEN locator metadata is present, THEN THE implementation SHALL exclude it from cache identity, finding identity, editorial-policy matching (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL identify evaluated text through `unitId` rather than DOM position or positional segment identity (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-8: WHEN a consumer submits the retired `@1` shape, THEN THE schema SHALL reject the complete input (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-9: WHEN a document is validated, THEN THE schema SHALL require a non-empty bounded `unitRegistryRevision` value (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-10: WHEN evaluation evidence is emitted, THEN THE evidence SHALL carry `unitRegistryRevision` as opaque producer provenance (evidence: test:packages/worker/test/evaluation-engine.test.ts)
+- [ ] AC-11: WHEN asynchronous evaluation input is submitted, THEN THE schema SHALL require `language-tools/input-bundle@2` with a `language-tools/evaluation-baseline@2` baseline object (evidence: test:packages/language-tools/test/schemas.test.ts)
 
 ## Implementation notes for agents
 
