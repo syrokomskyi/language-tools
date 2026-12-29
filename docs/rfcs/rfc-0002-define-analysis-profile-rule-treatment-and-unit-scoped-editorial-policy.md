@@ -300,9 +300,9 @@ Matrix/profile invalidation covers raw segment-analysis cache entries, chunk-pac
 
 ## Document readiness
 
-- [ ] DR-1: Every considered alternative has a stated reason for rejection (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
-- [ ] DR-2: The RFC enumerates every existing artifact class it invalidates or touches (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
-- [ ] DR-3: The RFC states whether the decision is reversible and at what cost (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
+- [x] DR-1: Every considered alternative has a stated reason for rejection (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
+- [x] DR-2: The RFC enumerates every existing artifact class it invalidates or touches (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
+- [x] DR-3: The RFC states whether the decision is reversible and at what cost (evidence: file:docs/rfcs/rfc-0002-define-analysis-profile-rule-treatment-and-unit-scoped-editorial-policy.md)
 
 ## Fixed inputs
 
