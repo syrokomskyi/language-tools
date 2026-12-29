@@ -25,6 +25,7 @@ export const opaqueIdSchema = z
   );
 
 export const sha256DigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+export const findingFingerprintSchema = z.string().regex(/^ltf2_[a-f0-9]{32}$/);
 
 export const typedMetadataSchema = z
   .string()
@@ -152,7 +153,7 @@ export const coverageSchema = z.object({
 });
 
 export const findingSchema = z.object({
-  fingerprint: z.string().min(1),
+  fingerprint: findingFingerprintSchema,
   rule: z.object({
     id: z.string().min(1),
     category: z.string().optional(),
@@ -381,7 +382,7 @@ export const editorialPolicySchema = z.strictObject({
 });
 
 export const evaluationBaselineEntrySchema = z.strictObject({
-  fingerprint: z.string().min(1).max(256),
+  fingerprint: findingFingerprintSchema,
   note: z.string().min(1).max(1024).optional(),
 });
 
