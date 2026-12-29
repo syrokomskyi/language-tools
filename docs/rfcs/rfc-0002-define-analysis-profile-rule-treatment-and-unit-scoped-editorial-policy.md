@@ -8,7 +8,7 @@ owners:
   - architecture
 reviewers: []
 createdAt: 2026-12-28
-updatedAt: 2026-12-28
+updatedAt: 2026-12-29
 enhancedAt: 2026-12-28
 implementedAt:
 closedAt:
@@ -23,7 +23,7 @@ satisfies:
   - DNA-2
   - DNA-3
 versionBump: minor
-promotes: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8]
+promotes: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9]
 commands:
   proposed: []
   added: []
@@ -124,6 +124,17 @@ acceptance:
     expect:
       exitCode: 0
     expectationSource: independent
+  - probe: test
+    criterion: AC-9
+    file: "packages/worker/test/capabilities.test.ts"
+    expect:
+      exitCode: 0
+    expectationSource: independent
+  - probe: file-contains
+    criterion: AC-9
+    path: "packages/worker/src/lib/capabilities.ts"
+    pattern: "language-tools/capabilities@2"
+    expectationSource: requirement
 ---
 
 # RFC-0002: Define analysis-profile rule treatment and unit-scoped editorial policy
@@ -132,7 +143,7 @@ acceptance:
 
 Business decision D-0010 split semantic text classification into two axes: producers own `unitKind` and stable semantic identity, while Language Tools owns `analysisProfile` and evaluator semantics. RFC-0001 defines the input fields. This RFC defines what those fields mean during analysis, caching, fingerprinting, and editorial-policy matching.
 
-The operator explicitly rejected producer-supplied arbitrary rule toggles. Language Tools must translate a closed profile into deterministic backend behavior through a versioned rule-treatment matrix. The operator also required exact stable-unit targeting in editorial policy and chose correctness over backend cost optimization.
+The operator explicitly rejected producer-supplied arbitrary rule toggles. Language Tools must translate a closed profile into deterministic backend behavior through a versioned rule-treatment matrix. The operator also required exact stable-unit targeting in editorial policy, confirmed in guided review decision D-0014 that document scoping uses exact `documentId` rather than glob semantics, and chose correctness over backend cost optimization.
 
 ## Problem
 
@@ -157,13 +168,13 @@ The initial closed profile vocabulary remains `prose` and `fragment` from RFC-00
 
 The matrix is seeded only after implementation audits exact LanguageTool 6.8 rule identifiers per supported language. Startup or deployment validation mechanically compares every matrix rule id with the pinned backend rule inventory for that language and recomputes `backendAudit.ruleInventoryDigest`; unknown, renamed, removed, or digest-mismatched rule inventories fail closed instead of silently becoming no-op suppressions. Matrix entries use exact rule ids and exact language codes, not wildcards, producer kinds, regexes, or freeform categories; language-independent suppressions are duplicated deliberately for each supported language in v1. Absence of an entry means the backend default treatment. An entry with treatment `suppress` is translated into the backend request's `disabledRules` parameter for that unit evaluation as a comma-joined sorted unique exact-rule list. The serialized list is bounded at 1024 rule ids. This is a new per-request serialization bound introduced by this contract, aligned with the existing capability contract's `requestOverrides.disabledRuleIds` inventory bound; it is not an already-enforced backend request behavior. Exceeding the bound is a matrix validation failure rather than a truncated request. The matrix does not concatenate units, add punctuation, infer missing context, or alter the submitted text.
 
-`matrixRevision` is evaluator semantics. It participates in capability reporting, cache-key inputs, finding fingerprint canonicalization, evaluation evidence, and policy-review provenance. A matrix change is a semantic evaluator change, not a transparent operational deploy.
+`matrixRevision` is evaluator semantics. It participates in machine-readable capability composition/reporting, cache-key inputs, finding fingerprint canonicalization, evaluation evidence, and policy-review provenance. Consumers must be able to validate the active matrix revision and capability composition digest before relying on evaluation evidence; missing or incompatible capability evidence is fail-closed. A matrix change is a semantic evaluator change, not a transparent operational deploy. Semantic evaluation capability reporting uses clean-break schema `language-tools/capabilities@2` with nested `language-tools/capability-composition@2`; composition inputs carry `analysis.analysisProfileMatrix.revision` exactly equal to the active `matrixRevision`. A `@1` capability document is insufficient evidence for semantic `@2` evaluation.
 
 The `coverage` entries remain language-level operational coverage policy; exact-unit targeting applies to `allowTerms` and `disabledRules` scopes, not as a hidden coverage override. `allow-uncovered` retains its expiry-and-reason discipline from `@1`. An empty pilot policy is exactly `allowTerms: []`, `disabledRules: []`, and `coverage: []` under the `@2` schema.
 
 Raw backend-result cache identity is limited to inputs that can change backend output: tenant scope, exact text digest, language, `analysisProfile`, `matrixRevision`, backend capability, normalization revision, and bounded policy-independent request parameters. `unitId`, `documentId`, and locators do not belong in raw-result cache identity because they do not change backend output for identical text. Editorial policy is applied after raw findings are resolved and never mutates the shared raw cache entry; exact-unit scoping therefore cannot contaminate another unit that happens to have the same text.
 
-Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. For `disabledRules`, a scope-level `ruleId`, when present, must equal the entry-level `ruleId`; contradictory entries are malformed. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob, and matching is exact string equality only. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. `unitKind` scope values use the same lowercase typed-metadata syntax and 64-character maximum as input `unitKind` values. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
+Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, exact `documentId`, and exact `unitId`. For `disabledRules`, a scope-level `ruleId`, when present, must equal the entry-level `ruleId`; contradictory entries are malformed. All present scope fields are conjunctive. `documentId` and `unitId` are exact opaque identities, not globs, and matching is exact string equality only; the schema must reject `documentGlob` as an unknown field, and even glob-like characters inside `documentId` remain literal opaque characters rather than matching syntax. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. `unitKind` scope values use the same lowercase typed-metadata syntax and 64-character maximum as input `unitKind` values. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
 
 Inventory-only non-linguistic and verbatim units never reach rule-matrix evaluation. Evaluation evidence reconciles their aggregate exclusion accounting from RFC-0001 so that omission is distinguishable from coverage loss.
 
@@ -175,7 +186,7 @@ This RFC protects DNA-1 because producer-owned `unitKind` remains opaque while s
 
 ### CLI surface
 
-This RFC does not add an operator-facing CLI command. Implementation validation is package-level and service-conformance-level. Matrix inspection may later be exposed through the capabilities endpoint, but this RFC requires only machine-readable revision exposure.
+This RFC does not add an operator-facing CLI command. Implementation validation is package-level and service-conformance-level. The service capability document must use `language-tools/capabilities@2` and expose machine-readable capability composition evidence sufficient to attribute the active `matrixRevision` at `analysis.analysisProfileMatrix.revision`; exposing full matrix entries or a matrix-inspection endpoint may be useful later but is not required by this RFC.
 
 ### TypeScript contracts
 
@@ -209,7 +220,7 @@ interface EditorialPolicyScopeV2 {
   ruleId?: string;
   unitKind?: string;
   analysisProfile?: AnalysisProfile;
-  documentGlob?: string;
+  documentId?: string;
   unitId?: string;
 }
 
@@ -308,11 +319,12 @@ Matrix/profile invalidation covers raw segment-analysis cache entries, chunk-pac
 - [ ] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/test/analysis-profile-matrix.test.ts)
 - [ ] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/test/languagetool.test.ts)
 - [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/test/crypto.test.ts)
-- [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` targeting (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` and exact `documentId` targeting while never treating document-id characters as wildcard matching syntax (evidence: test:packages/language-tools/test/schemas.test.ts)
 - [ ] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/test/segment-analysis.test.ts)
 - [ ] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/test/segment-analysis.test.ts)
 - [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL expose the active matrix revision while reconciling evaluated-unit counts with plaintext-free exclusion accounting (evidence: test:packages/worker/test/evaluation-engine.test.ts)
 - [ ] AC-8: WHEN editorial policy uses retired `segmentKind` scope semantics, THEN THE schema SHALL reject the policy (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-9: WHEN service capabilities are emitted for semantic evaluation, THEN THE document SHALL use `language-tools/capabilities@2` and expose `analysis.analysisProfileMatrix.revision` in capability composition inputs (evidence: test:packages/worker/test/capabilities.test.ts)
 
 ## Implementation notes for agents
 
