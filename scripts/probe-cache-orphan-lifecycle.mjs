@@ -10,8 +10,8 @@ const { CAPABILITY_REVISION, LanguageToolsClient, capabilitiesResponseSchema } =
   new URL("../packages/language-tools/dist/index.js", import.meta.url)
 );
 
-const SEGMENT_CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
-const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@1";
+const UNIT_CACHE_ARTIFACT_SCHEMA = "language-tools/unit-analysis-cache@1";
+const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@2";
 
 const rawArgs = process.argv.slice(2);
 const options = parseArgs(rawArgs[0] === "--" ? rawArgs.slice(1) : rawArgs);
@@ -27,7 +27,7 @@ if (!options.bucketName || !options.output) {
 
 const tenantDigest =
   options.fixtureTenantDigest ??
-  `sha256:${createHash("sha256").update("language-tools/cache-orphan-lifecycle-probe@1").digest("hex")}`.slice(
+  `sha256:${createHash("sha256").update("language-tools/cache-orphan-lifecycle-probe@2").digest("hex")}`.slice(
     7,
   );
 if (!/^[a-f0-9]{64}$/.test(tenantDigest)) {
@@ -38,33 +38,33 @@ const fixturePrefix = `cache/v1/tenants/${tenantDigest}/`;
 const fixtures = [
   {
     id: "current",
-    kind: "segments",
+    kind: "units",
     cacheKeyDigest: sha256Hex(`current\0${tenantDigest}`),
-    schema: SEGMENT_CACHE_ARTIFACT_SCHEMA,
+    schema: UNIT_CACHE_ARTIFACT_SCHEMA,
     capabilityRevision: CAPABILITY_REVISION,
     body: undefined,
   },
   {
     id: "capability-drift",
-    kind: "segments",
+    kind: "units",
     cacheKeyDigest: sha256Hex(`capability-drift\0${tenantDigest}`),
-    schema: SEGMENT_CACHE_ARTIFACT_SCHEMA,
+    schema: UNIT_CACHE_ARTIFACT_SCHEMA,
     capabilityRevision: "cache-orphan-probe-old",
     body: undefined,
   },
   {
     id: "schema-drift",
-    kind: "segments",
+    kind: "units",
     cacheKeyDigest: sha256Hex(`schema-drift\0${tenantDigest}`),
-    schema: "language-tools/segment-analysis-cache@1",
+    schema: "language-tools/unit-analysis-cache@0-retired-fixture",
     capabilityRevision: CAPABILITY_REVISION,
     body: undefined,
   },
   {
     id: "malformed",
-    kind: "segments",
+    kind: "units",
     cacheKeyDigest: sha256Hex(`malformed\0${tenantDigest}`),
-    schema: SEGMENT_CACHE_ARTIFACT_SCHEMA,
+    schema: UNIT_CACHE_ARTIFACT_SCHEMA,
     capabilityRevision: CAPABILITY_REVISION,
     body: "{not-json",
   },
@@ -145,7 +145,7 @@ if (!options.auditOnly) {
 
 const before = await auditFixture();
 const report = {
-  schema: "language-tools/cache-orphan-lifecycle-probe@1",
+  schema: "language-tools/cache-orphan-lifecycle-probe@2",
   generatedAt: new Date().toISOString(),
   bucketName: options.bucketName,
   fixtureTenantDigest: tenantDigest,
@@ -221,7 +221,7 @@ async function auditFixture() {
 
 function classify(key, bodyText) {
   const keyMatch =
-    /^cache\/v1\/tenants\/([a-f0-9]{64})\/(segments|chunks)\/([a-f0-9]{64})\.json$/.exec(key);
+    /^cache\/v1\/tenants\/([a-f0-9]{64})\/(units|chunks)\/([a-f0-9]{64})\.json$/.exec(key);
   if (!keyMatch) {
     return "unknown";
   }
@@ -237,7 +237,7 @@ function classify(key, bodyText) {
   }
   if (
     parsed?.schema !==
-    (artifactKind === "segments" ? SEGMENT_CACHE_ARTIFACT_SCHEMA : CHUNK_CACHE_ARTIFACT_SCHEMA)
+    (artifactKind === "units" ? UNIT_CACHE_ARTIFACT_SCHEMA : CHUNK_CACHE_ARTIFACT_SCHEMA)
   ) {
     return "orphan-schema-drift";
   }

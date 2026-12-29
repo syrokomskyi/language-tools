@@ -31,11 +31,19 @@ const client = new LanguageToolsClient({
 
 const capabilities = await client.capabilities();
 const result = await client.check({
-  schema: "language-tools/check-request@1",
+  schema: "language-tools/check-request@2",
   tenantNamespace: "your-tenant-namespace",
   documentId: "opaque-document-id",
+  unitRegistryRevision: "producer-unit-registry-revision",
   lang: "de",
-  segments: [{ segmentId: "opaque-segment-id", text: "Das ist ein Beispiel." }],
+  units: [
+    {
+      unitId: "opaque-unit-id",
+      unitKind: "paragraph",
+      analysisProfile: "prose",
+      text: "Das ist ein Beispiel.",
+    },
+  ],
 });
 ```
 
@@ -51,7 +59,7 @@ Small asynchronous evaluations can still embed `inputBundle` directly in `create
 
 ```ts
 const artifact = await client.createEvaluationInputArtifact({
-  schema: "language-tools/evaluation-input-artifact-create@1",
+  schema: "language-tools/evaluation-input-artifact-create@2",
   tenantNamespace: "your-tenant-namespace",
   inputBundle,
   client: { name: "your-consumer", version: "1.0" },
@@ -59,7 +67,7 @@ const artifact = await client.createEvaluationInputArtifact({
 });
 
 const created = await client.createEvaluation({
-  schema: "language-tools/evaluation-create@1",
+  schema: "language-tools/evaluation-create@2",
   tenantNamespace: "your-tenant-namespace",
   detailLevel: "minimal",
   inputBundleRef: artifact.inputBundleRef,
@@ -72,7 +80,7 @@ Input artifacts are encrypted at rest, expire after one day, and are single-use.
 
 Do not hard-code service-token secrets. Store them in the consumer's secret manager or a local, access-controlled environment file.
 
-## Canonical digests and migration evidence
+## Canonical digests and semantic input evidence
 
 Consumers that construct or migrate immutable input bundles can use the package helpers rather than reimplementing product digest semantics:
 
@@ -87,11 +95,6 @@ const summary = await summarizeEvaluationInputBundle(inputBundle);
 // summary.digests.bundle is the canonical digest that artifact upload returns.
 ```
 
-`canonicalJson`, `sha256Hex`, `inputBundleCounts`, `summarizeEvaluationInputBundle`, and `computeFindingFingerprint` are exported contract helpers. Finding fingerprints remain tenant-scoped: callers must use the same logical tenant scope that the service derives for their Access consumer and tenant namespace.
+`canonicalJson`, `sha256Hex`, `inputBundleCounts`, `summarizeEvaluationInputBundle`, `computeExcludedUnitsAccounting`, and `computeFindingFingerprint` are exported contract helpers. Finding fingerprints are `language-tools/finding@2` values over semantic unit identity, effective language, analysis profile, matrix revision, exact span, rule, tenant scope, and matched-text digest. Callers must use the same logical tenant scope that the service derives for their Access consumer and tenant namespace.
 
-The package also carries versioned plaintext-minimized migration evidence schemas:
-
-- `language-tools/shadow-reconciliation-report@1` classifies shadow differences as `identical`, `expected-semantic-diff`, `unexplained-diff`, or `coverage-delta`;
-- `language-tools/migration-exception-ledger@1` records non-mechanical migration exceptions with owner, evidence references, expiry, and review cadence.
-
-These schemas are migration/evidence contracts, not permission to bypass editorial or operator acceptance. They also do not implement semantic release diffing: runtime evaluation evidence may still report `semanticDiff.status: "not-requested"` until that separate product lane exists. Ambiguous legacy baseline identity must enter the exception ledger rather than being silently rewritten.
+The service does not accept positional locators as analysis identity. Producers must assign stable opaque `unitId` values, declare each unit's `unitKind` and `analysisProfile`, and bind every document or interactive request to a producer-owned `unitRegistryRevision`. Excluded units are represented only by count/class/digest accounting, never plaintext. Runtime evaluation evidence may still report `semanticDiff.status: "not-requested"` until the separate semantic-release-diff lane exists.

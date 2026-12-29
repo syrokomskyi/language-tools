@@ -1,7 +1,7 @@
 {
-  "schema": "language-tools/conformance-fixture@1",
+  "schema": "language-tools/conformance-fixture@2",
   "revision": "public-goldens-v1",
-  "capabilityRevision": "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2",
+  "capabilityRevision": "languagetool-6.8+e807fcde.secoverlay-1.unit-atomic-1.matrix-1.cache-3",
   "provenance": {
     "kind": "synthetic",
     "note": "Synthetic operator-approved public golden fixtures; no client corpus."
@@ -16,7 +16,10 @@
         "note": "Synthetic misspelling; no client corpus."
       },
       "documentId": "conformance-de-spelling",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Das ist eine bekante Fehler in diesem Text.",
       "expect": {
         "coverageStatus": "covered",
@@ -41,7 +44,10 @@
         "note": "Synthetic agreement error; no client corpus."
       },
       "documentId": "conformance-de-grammar",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Ich sehe ein großen Hund.",
       "expect": {
         "coverageStatus": "covered",
@@ -66,7 +72,10 @@
         "note": "Synthetic missing subjunction comma; no client corpus."
       },
       "documentId": "conformance-de-punctuation",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Ich glaube dass er heute kommt.",
       "expect": {
         "coverageStatus": "covered",
@@ -91,7 +100,10 @@
         "note": "Synthetic repeated word; no client corpus."
       },
       "documentId": "conformance-de-style",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "In diesem Satz ist ist ein Wort doppelt.",
       "expect": {
         "coverageStatus": "covered",
@@ -116,7 +128,10 @@
         "note": "Synthetic clean control sentence; no client corpus."
       },
       "documentId": "conformance-de-clean",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Ich habe das Buch gelesen.",
       "expect": {
         "coverageStatus": "covered",
@@ -134,7 +149,10 @@
         "note": "Synthetic misspelling; no client corpus."
       },
       "documentId": "conformance-uk-spelling",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Це відомий приклад тексту з помилкю.",
       "expect": {
         "coverageStatus": "covered",
@@ -159,7 +177,10 @@
         "note": "Synthetic agreement error; no client corpus."
       },
       "documentId": "conformance-uk-grammar",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Це тестовий речення.",
       "expect": {
         "coverageStatus": "covered",
@@ -184,7 +205,10 @@
         "note": "Synthetic space before comma; no client corpus."
       },
       "documentId": "conformance-uk-punctuation",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Я думаю , що він прийде.",
       "expect": {
         "coverageStatus": "covered",
@@ -209,7 +233,10 @@
         "note": "Synthetic repeated word; no client corpus."
       },
       "documentId": "conformance-uk-style",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "У цьому реченні є є слово двічі.",
       "expect": {
         "coverageStatus": "covered",
@@ -234,7 +261,10 @@
         "note": "Synthetic clean control sentence; no client corpus."
       },
       "documentId": "conformance-uk-clean",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Це відомий приклад тексту з помилкою.",
       "expect": {
         "coverageStatus": "covered",
@@ -252,7 +282,10 @@
         "note": "Synthetic misspelling; no client corpus."
       },
       "documentId": "conformance-ru-spelling",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Это известный пример текста с ашибкой.",
       "expect": {
         "coverageStatus": "covered",
@@ -277,7 +310,10 @@
         "note": "Synthetic agreement error; no client corpus."
       },
       "documentId": "conformance-ru-grammar",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Это тестовый предложения.",
       "expect": {
         "coverageStatus": "covered",
@@ -302,7 +338,10 @@
         "note": "Synthetic space before comma; no client corpus."
       },
       "documentId": "conformance-ru-punctuation",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Я думаю , что он придёт.",
       "expect": {
         "coverageStatus": "covered",
@@ -327,7 +366,10 @@
         "note": "Synthetic repeated word; no client corpus."
       },
       "documentId": "conformance-ru-style",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "В этом предложении есть есть слово дважды.",
       "expect": {
         "coverageStatus": "covered",
@@ -352,7 +394,10 @@
         "note": "Synthetic clean control sentence; no client corpus."
       },
       "documentId": "conformance-ru-clean",
-      "segmentId": "segment-1",
+      "unitRegistryRevision": "public-goldens-registry-1",
+      "unitId": "unit-1",
+      "unitKind": "sentence",
+      "analysisProfile": "prose",
       "text": "Это известный пример текста с ошибкой.",
       "expect": {
         "coverageStatus": "covered",

@@ -725,7 +725,7 @@ async function healthDocument(env: Env, ctx: ExecutionContext) {
     schema: "language-tools/health@1" as const,
     status: backendStatus === "ok" ? ("ok" as const) : ("degraded" as const),
     service: "language-tools" as const,
-    contractVersion: "v1" as const,
+    contractVersion: "v2" as const,
     productRevision: env.CF_VERSION_METADATA?.id ?? "unknown",
     backend: {
       status: backendStatus,

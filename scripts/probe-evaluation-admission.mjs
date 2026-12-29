@@ -37,7 +37,7 @@ const {
 } = await import(new URL("../packages/language-tools/dist/index.js", import.meta.url));
 
 const inputBundle = {
-  schema: "language-tools/input-bundle@1",
+  schema: "language-tools/input-bundle@2",
   bundleRevision: `admission-probe-${runId}`,
   tenantNamespace,
   createdAt: new Date().toISOString(),
@@ -46,24 +46,45 @@ const inputBundle = {
     documents: [
       {
         documentId: "doc-admission",
+        unitRegistryRevision: "admission-probe-registry-2",
         lang: "de",
-        segments: [
-          { segmentId: "s1", text: "das ist ein admission test." },
-          { segmentId: "s2", text: "dieser satz prueft die warteschlange." },
-          { segmentId: "s3", text: "ein weiterer kleiner test folgt." },
-          { segmentId: "s4", text: "das backend bleibt begrenzt." },
+        units: [
+          {
+            unitId: "u1",
+            text: "das ist ein admission test.",
+            unitKind: "sentence",
+            analysisProfile: "prose",
+          },
+          {
+            unitId: "u2",
+            text: "dieser satz prueft die warteschlange.",
+            unitKind: "sentence",
+            analysisProfile: "prose",
+          },
+          {
+            unitId: "u3",
+            text: "ein weiterer kleiner test folgt.",
+            unitKind: "sentence",
+            analysisProfile: "prose",
+          },
+          {
+            unitId: "u4",
+            text: "das backend bleibt begrenzt.",
+            unitKind: "sentence",
+            analysisProfile: "prose",
+          },
         ],
       },
     ],
   },
   policy: {
-    schema: "language-tools/editorial-policy@1",
+    schema: "language-tools/editorial-policy@2",
     allowTerms: [],
     disabledRules: [],
     coverage: [{ lang: "de", rule: "require-verified" }],
   },
   baseline: {
-    schema: "language-tools/admission-probe-baseline@1",
+    schema: "language-tools/evaluation-baseline@2",
     entries: [],
   },
   editorial: {
@@ -83,7 +104,7 @@ let interactiveSaturation;
 
 try {
   const artifactRequest = evaluationInputArtifactCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-input-artifact-create@1",
+    schema: "language-tools/evaluation-input-artifact-create@2",
     tenantNamespace,
     inputBundle,
     client: { name: "language-tools-admission-probe", version: "0.1.0" },
@@ -242,7 +263,7 @@ try {
 }
 
 const summary = {
-  schema: "language-tools/evaluation-admission-probe@1",
+  schema: "language-tools/evaluation-admission-probe@2",
   measuredAt: new Date().toISOString(),
   target: {
     baseUrl,
@@ -318,14 +339,17 @@ async function probeInteractiveSaturation() {
   const responses = await Promise.all(
     Array.from({ length: 8 }, async (_, checkIndex) => {
       const request = checkRequestSchema.parse({
-        schema: "language-tools/check-request@1",
+        schema: "language-tools/check-request@2",
         tenantNamespace,
         documentId: `interactive-${runId}-${checkIndex}`,
+        unitRegistryRevision: "admission-probe-registry-2",
         lang: "de",
         detailLevel: "minimal",
-        segments: Array.from({ length: 6 }, (_, segmentIndex) => ({
-          segmentId: `s${segmentIndex + 1}`,
-          text: `das ist satz ${segmentIndex + 1} der interaktiven probe ${runId} nummer ${checkIndex}.`,
+        units: Array.from({ length: 6 }, (_, unitIndex) => ({
+          unitId: `u${unitIndex + 1}`,
+          text: `das ist satz ${unitIndex + 1} der interaktiven probe ${runId} nummer ${checkIndex}.`,
+          unitKind: "sentence",
+          analysisProfile: "prose",
         })),
       });
       const response = await postJson("/v1/check", request);
@@ -367,7 +391,7 @@ async function probeInteractiveSaturation() {
 
 function createInlineRequest(label) {
   return evaluationCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-create@1",
+    schema: "language-tools/evaluation-create@2",
     tenantNamespace,
     detailLevel: "minimal",
     inputBundle,
@@ -378,7 +402,7 @@ function createInlineRequest(label) {
 
 function createArtifactRequest(label) {
   return evaluationCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-create@1",
+    schema: "language-tools/evaluation-create@2",
     tenantNamespace,
     detailLevel: "minimal",
     inputBundleRef: artifact.inputBundleRef,

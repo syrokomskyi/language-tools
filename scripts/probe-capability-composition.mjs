@@ -31,7 +31,7 @@ const startedAt = new Date().toISOString();
 check(
   "schema-valid",
   capabilityCompositionSchema.safeParse(CAPABILITY_COMPOSITION).success,
-  "typed capability composition validates against language-tools/capability-composition@1",
+  "typed capability composition validates against language-tools/capability-composition@2",
 );
 
 const compositionDigest = await computeCapabilityCompositionDigest(CAPABILITY_COMPOSITION);
@@ -43,14 +43,24 @@ check(
 check(
   "future-revision-format",
   (await computeCapabilityRevisionForComposition(CAPABILITY_COMPOSITION)) ===
-    `ltcap1-${compositionDigest.slice("sha256:".length)}`,
-  "future semantic generations derive ltcap1 revisions from the canonical composition digest",
+    `ltcap2-${compositionDigest.slice("sha256:".length)}`,
+  "future semantic generations derive ltcap2 revisions from the canonical composition digest",
 );
 check(
   "legacy-revision-preserved",
   CAPABILITY_COMPOSITION.backend.serverVersion === "6.8" &&
-    CAPABILITY_REVISION === "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2",
-  "current cache-2 revision remains the immutable compatibility label because semantic inputs did not change",
+    CAPABILITY_REVISION === "languagetool-6.8+e807fcde.secoverlay-1.unit-atomic-1.matrix-1.cache-3",
+  "current cache-3 revision names the immutable semantic-unit/matrix generation",
+);
+
+check(
+  "semantic-unit-matrix-surface",
+  CAPABILITY_COMPOSITION.analysis?.textUnits?.semantics ===
+    "producer-semantic-units-atomic-no-splitting-or-joining" &&
+    CAPABILITY_COMPOSITION.analysis?.analysisProfileMatrix?.revision ===
+      "analysis-profile-matrix-1" &&
+    CAPABILITY_COMPOSITION.cache?.unitArtifactSchema === "language-tools/unit-analysis-cache@1",
+  "composition exposes producer semantic units, matrix revision, and unit cache artifact identity",
 );
 
 await checkDockerfileParity();
@@ -62,7 +72,7 @@ await checkSecurityOverrideArtifacts(options.image);
 
 const failures = checks.filter((entry) => entry.status === "fail");
 const report = {
-  schema: "language-tools/capability-composition-probe@1",
+  schema: "language-tools/capability-composition-probe@2",
   startedAt,
   completedAt: new Date().toISOString(),
   capabilityRevision: CAPABILITY_REVISION,

@@ -104,7 +104,7 @@ try {
 }
 
 const summary = {
-  schema: "language-tools/observability-privacy-probe@1",
+  schema: "language-tools/observability-privacy-probe@2",
   measuredAt: new Date().toISOString(),
   outcome: failures.length === 0 ? "pass" : "fail",
   mode: options.mode,
@@ -166,13 +166,20 @@ async function generateControlledTraffic() {
   record("landing-query-complete", { status: landing.status });
 
   const syncRequest = checkRequestSchema.parse({
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace: tenantSync,
     documentId: `observability-privacy-sync-${runSuffix}`,
+    unitRegistryRevision: "observability-privacy-registry-2",
     lang: "de",
     detailLevel: "diagnostic",
-    profile: "proofread",
-    segments: [{ segmentId: "s1", text: syncPlaintext }],
+    units: [
+      {
+        unitId: "u1",
+        text: syncPlaintext,
+        unitKind: "sentence",
+        analysisProfile: "prose",
+      },
+    ],
   });
   const syncRequestBody = JSON.stringify(syncRequest);
   const syncPositiveControl = scanContent(
@@ -191,7 +198,7 @@ async function generateControlledTraffic() {
   const syncResponse = await postJson("/v1/check", syncRequest);
   if (
     syncResponse.status !== 200 ||
-    syncResponse.body?.schema !== "language-tools/check-response@1"
+    syncResponse.body?.schema !== "language-tools/check-response@2"
   ) {
     throw new Error(
       `sync check returned HTTP ${syncResponse.status}: ${redactSensitive(JSON.stringify(syncResponse.body))}`,
@@ -204,7 +211,7 @@ async function generateControlledTraffic() {
   });
 
   const inputBundle = {
-    schema: "language-tools/input-bundle@1",
+    schema: "language-tools/input-bundle@2",
     bundleRevision: `observability-privacy-${runId}`,
     tenantNamespace: tenantEvaluation,
     createdAt: new Date().toISOString(),
@@ -213,19 +220,27 @@ async function generateControlledTraffic() {
       documents: [
         {
           documentId: `doc-observability-privacy-${runSuffix}`,
+          unitRegistryRevision: "observability-privacy-registry-2",
           lang: "de",
-          segments: [{ segmentId: "s1", text: evaluationPlaintext }],
+          units: [
+            {
+              unitId: "u1",
+              text: evaluationPlaintext,
+              unitKind: "sentence",
+              analysisProfile: "prose",
+            },
+          ],
         },
       ],
     },
     policy: {
-      schema: "language-tools/editorial-policy@1",
+      schema: "language-tools/editorial-policy@2",
       allowTerms: [],
       disabledRules: [],
       coverage: [{ lang: "de", rule: "require-verified" }],
     },
     baseline: {
-      schema: "language-tools/observability-privacy-probe-baseline@1",
+      schema: "language-tools/evaluation-baseline@2",
       entries: [],
     },
     editorial: {
@@ -233,7 +248,7 @@ async function generateControlledTraffic() {
     },
   };
   const evaluationRequest = evaluationCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-create@1",
+    schema: "language-tools/evaluation-create@2",
     tenantNamespace: tenantEvaluation,
     detailLevel: "diagnostic",
     inputBundle,

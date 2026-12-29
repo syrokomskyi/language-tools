@@ -43,7 +43,7 @@ const frequency = options.skipFrequency ? { status: "skipped" } : await probeFre
 const circuit = options.skipCircuit ? { status: "skipped" } : await probeCircuit();
 
 const report = {
-  schema: "language-tools/production-controls-probe@1",
+  schema: "language-tools/production-controls-probe@2",
   generatedAt: new Date().toISOString(),
   startedAt: startedAt.toISOString(),
   target: {
@@ -76,11 +76,11 @@ async function probeFrequency() {
     index += 1
   ) {
     const request = evaluationCreateRequestSchema.parse({
-      schema: "language-tools/evaluation-create@1",
+      schema: "language-tools/evaluation-create@2",
       tenantNamespace,
       detailLevel: "minimal",
       inputBundle: {
-        schema: "language-tools/input-bundle@1",
+        schema: "language-tools/input-bundle@2",
         bundleRevision: `production-controls-frequency-${index}-${now.toISOString()}`,
         tenantNamespace,
         createdAt: now.toISOString(),
@@ -89,11 +89,13 @@ async function probeFrequency() {
           documents: [
             {
               documentId: `doc-frequency-${index}`,
-              segments: [
+              unitRegistryRevision: "production-controls-registry-2",
+              units: [
                 {
-                  segmentId: "segment-1",
+                  unitId: "unit-1",
                   lang: "zxx",
-                  kind: "text",
+                  unitKind: "text",
+                  analysisProfile: "prose",
                   text: "production controls frequency probe",
                 },
               ],
@@ -101,7 +103,7 @@ async function probeFrequency() {
           ],
         },
         policy: {
-          schema: "language-tools/editorial-policy@1",
+          schema: "language-tools/editorial-policy@2",
           allowTerms: [],
           disabledRules: [],
           coverage: [
@@ -114,7 +116,7 @@ async function probeFrequency() {
           ],
         },
         baseline: {
-          schema: "language-tools/evaluation-baseline@1",
+          schema: "language-tools/evaluation-baseline@2",
           entries: [],
         },
         editorial: {
@@ -154,11 +156,11 @@ async function probeFrequency() {
   }
 
   const fifth = evaluationCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-create@1",
+    schema: "language-tools/evaluation-create@2",
     tenantNamespace,
     detailLevel: "minimal",
     inputBundle: {
-      schema: "language-tools/input-bundle@1",
+      schema: "language-tools/input-bundle@2",
       bundleRevision: `production-controls-frequency-rejected-${now.toISOString()}`,
       tenantNamespace,
       createdAt: now.toISOString(),
@@ -167,11 +169,13 @@ async function probeFrequency() {
         documents: [
           {
             documentId: "doc-frequency-rejected",
-            segments: [
+            unitRegistryRevision: "production-controls-registry-2",
+            units: [
               {
-                segmentId: "segment-1",
+                unitId: "unit-1",
                 lang: "zxx",
-                kind: "text",
+                unitKind: "text",
+                analysisProfile: "prose",
                 text: "production controls frequency rejection probe",
               },
             ],
@@ -179,7 +183,7 @@ async function probeFrequency() {
         ],
       },
       policy: {
-        schema: "language-tools/editorial-policy@1",
+        schema: "language-tools/editorial-policy@2",
         allowTerms: [],
         disabledRules: [],
         coverage: [
@@ -192,7 +196,7 @@ async function probeFrequency() {
         ],
       },
       baseline: {
-        schema: "language-tools/evaluation-baseline@1",
+        schema: "language-tools/evaluation-baseline@2",
         entries: [],
       },
       editorial: {
@@ -241,15 +245,17 @@ async function probeCircuit() {
     index += 1
   ) {
     const request = checkRequestSchema.parse({
-      schema: "language-tools/check-request@1",
+      schema: "language-tools/check-request@2",
       tenantNamespace: "language-tools-production-controls-circuit",
       documentId: `doc-circuit-${index}`,
+      unitRegistryRevision: "production-controls-registry-2",
       detailLevel: "minimal",
-      segments: [
+      units: [
         {
-          segmentId: "segment-1",
+          unitId: "unit-1",
           lang: "de",
-          kind: "text",
+          unitKind: "text",
+          analysisProfile: "prose",
           text: `production controls circuit probe ${marker}`,
         },
       ],
@@ -280,15 +286,17 @@ async function probeCircuit() {
   }
 
   const openRequest = checkRequestSchema.parse({
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace: "language-tools-production-controls-circuit",
     documentId: "doc-circuit-open",
+    unitRegistryRevision: "production-controls-registry-2",
     detailLevel: "minimal",
-    segments: [
+    units: [
       {
-        segmentId: "segment-1",
+        unitId: "unit-1",
         lang: "de",
-        kind: "text",
+        unitKind: "text",
+        analysisProfile: "prose",
         text: "production controls circuit open probe",
       },
     ],
@@ -332,15 +340,17 @@ async function probeCircuit() {
     setTimeout(resolveSleep, PRODUCTION_CONTROL_LIMITS.backendCircuitCooldownMs + 1_000),
   );
   const recoveryRequest = checkRequestSchema.parse({
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace: "language-tools-production-controls-circuit",
     documentId: "doc-circuit-recovery",
+    unitRegistryRevision: "production-controls-registry-2",
     detailLevel: "minimal",
-    segments: [
+    units: [
       {
-        segmentId: "segment-1",
+        unitId: "unit-1",
         lang: "de",
-        kind: "text",
+        unitKind: "text",
+        analysisProfile: "prose",
         text: "Das ist ein kurzer Production-Controls-Recovery-Test.",
       },
     ],

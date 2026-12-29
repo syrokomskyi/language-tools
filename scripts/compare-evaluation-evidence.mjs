@@ -142,7 +142,7 @@ const summary = {
     leftCoverageFacts: left.coverage?.facts?.length,
     rightCoverageFacts: right.coverage?.facts?.length,
   },
-  note: "Evidence bodies are processed transiently. This artifact stores only schema facts, counters, equality booleans, revisions, and canonical SHA-256 digests; finding text, matched text, segment text, and raw evidence bodies are intentionally omitted.",
+  note: "Evidence bodies are processed transiently. This artifact stores only schema facts, counters, equality booleans, revisions, and canonical SHA-256 digests; finding text, matched text, unit text, and raw evidence bodies are intentionally omitted.",
 };
 
 mkdirSync(dirname(options.output), { recursive: true });
@@ -171,8 +171,8 @@ if (!semanticEquality) {
 function readEvidence(bucketName, key) {
   const body = cfRaw(["r2", "objects", "get", key, "--bucket-name", bucketName, "--text"]);
   const parsed = JSON.parse(body);
-  if (parsed.schema !== "language-tools/evaluation-evidence@1") {
-    throw new Error(`${key} is not a language-tools/evaluation-evidence@1 object`);
+  if (parsed.schema !== "language-tools/evaluation-evidence@2") {
+    throw new Error(`${key} is not a language-tools/evaluation-evidence@2 object`);
   }
   return parsed;
 }
@@ -250,7 +250,7 @@ function compareFindingArrays(leftValue, rightValue) {
       comparisonBasis:
         "all finding fields except finding.fingerprint, because fingerprints intentionally include the tenant scope and the cold-cache measurement deliberately used a fresh tenant namespace",
     },
-    note: "Finding arrays are compared as exact sequences and as sorted exact-entry multisets. Stable key digests cover document/segment/lang/kind/fingerprint/rule/offset/length without storing those values in this artifact.",
+    note: "Finding arrays are compared as exact sequences and as sorted exact-entry multisets. Stable key digests cover document/unit/lang/kind/profile/fingerprint/rule/offset/length without storing those values in this artifact.",
   };
 }
 
@@ -413,9 +413,10 @@ function findingKeyDigest(value) {
   return sha256Hex(
     canonicalJson({
       documentId: value?.documentId,
-      segmentId: value?.segmentId,
+      unitId: value?.unitId,
       lang: value?.lang,
-      kind: value?.kind,
+      unitKind: value?.unitKind,
+      analysisProfile: value?.analysisProfile,
       fingerprint: value?.finding?.fingerprint,
       ruleId: value?.finding?.rule?.id,
       offset: value?.finding?.offset,

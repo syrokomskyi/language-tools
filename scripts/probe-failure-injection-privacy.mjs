@@ -187,7 +187,7 @@ async function runFailurePhase(spec) {
   allPrivacyNeedles.push(needle);
   const inputBundle = makeInputBundle(spec.name, plaintext);
   const createRequest = evaluationCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-create@1",
+    schema: "language-tools/evaluation-create@2",
     tenantNamespace,
     detailLevel: "diagnostic",
     inputBundle,
@@ -562,7 +562,7 @@ async function waitForTerminal(created) {
 
 function makeInputBundle(phaseName, plaintext) {
   return {
-    schema: "language-tools/input-bundle@1",
+    schema: "language-tools/input-bundle@2",
     bundleRevision: `failure-injection-${phaseName}-${runId}`,
     tenantNamespace,
     createdAt: new Date().toISOString(),
@@ -571,24 +571,27 @@ function makeInputBundle(phaseName, plaintext) {
       documents: [
         {
           documentId: `doc-${phaseName}`,
+          unitRegistryRevision: "failure-injection-registry-2",
           lang: "de",
-          segments: [
+          units: [
             {
-              segmentId: "s1",
+              unitId: "u1",
               text: plaintext,
+              unitKind: "sentence",
+              analysisProfile: "prose",
             },
           ],
         },
       ],
     },
     policy: {
-      schema: "language-tools/editorial-policy@1",
+      schema: "language-tools/editorial-policy@2",
       allowTerms: [],
       disabledRules: [],
       coverage: [{ lang: "de", rule: "require-verified" }],
     },
     baseline: {
-      schema: "language-tools/failure-injection-probe-baseline@1",
+      schema: "language-tools/evaluation-baseline@2",
       entries: [],
     },
     editorial: {

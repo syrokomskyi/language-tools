@@ -80,7 +80,7 @@ const keys = {
   inlineChunkInput: `input/evaluations/${syntheticEvaluationId}/chunks/000000.input.encrypted.json`,
   chunkResult: `results/evaluations/${syntheticEvaluationId}/chunks/000000.encrypted.json`,
   result: `results/evaluations/${syntheticEvaluationId}.json`,
-  cache: `cache/v1/tenants/retention-probe/segments/${runTag}.json`,
+  cache: `cache/v1/tenants/retention-probe/units/${runTag}.json`,
 };
 const ephemeralFixtureKeys = [keys.inlineInput, keys.inlineChunkInput, keys.chunkResult];
 
@@ -94,7 +94,7 @@ try {
   record("preflight-start", { mode: options.mode });
   await assertEphemeralStoreIsQuiescent();
   const artifactRequest = evaluationInputArtifactCreateRequestSchema.parse({
-    schema: "language-tools/evaluation-input-artifact-create@1",
+    schema: "language-tools/evaluation-input-artifact-create@2",
     tenantNamespace,
     inputBundle: inputBundle(),
     client: { name: "language-tools-retention-probe", version: "0.1.0" },
@@ -306,7 +306,7 @@ if (failures.length > 0) {
 
 function inputBundle() {
   return {
-    schema: "language-tools/input-bundle@1",
+    schema: "language-tools/input-bundle@2",
     bundleRevision: `retention-probe-${runId}`,
     tenantNamespace,
     createdAt: seededAtIso,
@@ -315,19 +315,27 @@ function inputBundle() {
       documents: [
         {
           documentId: "doc-retention",
+          unitRegistryRevision: "retention-probe-registry-2",
           lang: "de",
-          segments: [{ segmentId: "s1", text: "das ist ein retention test." }],
+          units: [
+            {
+              unitId: "u1",
+              text: "das ist ein retention test.",
+              unitKind: "sentence",
+              analysisProfile: "prose",
+            },
+          ],
         },
       ],
     },
     policy: {
-      schema: "language-tools/editorial-policy@1",
+      schema: "language-tools/editorial-policy@2",
       allowTerms: [],
       disabledRules: [],
       coverage: [{ lang: "de", rule: "require-verified" }],
     },
     baseline: {
-      schema: "language-tools/retention-probe-baseline@1",
+      schema: "language-tools/evaluation-baseline@2",
       entries: [],
     },
     editorial: {
@@ -378,8 +386,8 @@ async function seedExpiredMetadataRows() {
       sql: `INSERT INTO evaluations (
         evaluation_id, tenant_scope, tenant_namespace, status, created_at, started_at, completed_at,
         detail_level, input_digest, input_artifact_key, result_artifact_key, input_bytes,
-        segment_count, document_count, workflow_instance_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        evaluated_unit_count, excluded_unit_count, document_count, workflow_instance_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: sqlParams([
         syntheticEvaluationId,
         `retention-probe\u001f${tenantNamespace}`,
@@ -395,6 +403,7 @@ async function seedExpiredMetadataRows() {
         0,
         0,
         0,
+        0,
         `wf_rt_${runTag}`,
       ]),
     },
@@ -402,8 +411,8 @@ async function seedExpiredMetadataRows() {
       sql: `INSERT INTO evaluation_input_artifacts (
         artifact_id, tenant_scope, tenant_namespace, status, created_at, expires_at, deleted_at,
         bundle_digest, corpus_digest, policy_digest, baseline_digest, artifact_key,
-        input_bytes, segment_count, document_count, char_count
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        input_bytes, evaluated_unit_count, excluded_unit_count, document_count, char_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: sqlParams([
         syntheticArtifactId,
         `retention-probe\u001f${tenantNamespace}`,
@@ -417,6 +426,7 @@ async function seedExpiredMetadataRows() {
         digest(`${runId}:policy`),
         digest(`${runId}:baseline`),
         `input/artifacts/${syntheticArtifactId}.encrypted.json`,
+        0,
         0,
         0,
         0,

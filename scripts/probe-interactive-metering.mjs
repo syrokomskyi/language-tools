@@ -78,7 +78,7 @@ try {
     ),
   ).map((row) => row.name);
 
-  check("migration-0002-applied", migrations.includes("0002_interactive_check_metering.sql"), {
+  check("migration-0003-applied", migrations.includes("0003_semantic_unit_counts.sql"), {
     migrations,
   });
   check("exact-table-columns", arraysEqual(columns, expectedColumns()), {
@@ -113,7 +113,7 @@ try {
   );
   const mixed = buildMixedRequest(tenantNamespace, probeToken);
   const unsupported = buildUnsupportedRequest(tenantNamespace, probeToken);
-  const expectedMixedChars = mixed.segments.reduce((sum, segment) => sum + segment.text.length, 0);
+  const expectedMixedChars = mixed.units.reduce((sum, unit) => sum + unit.text.length, 0);
 
   samples.push(await timedCheck(client, mixed, "cold-mixed"));
   samples.push(await timedCheck(client, mixed, "warm-mixed-repeat"));
@@ -157,7 +157,7 @@ try {
   const coldRow = uniqueMatchingRow(
     rowsForTenant,
     (row) =>
-      Number(row.segment_count) === 3 &&
+      Number(row.unit_count) === 3 &&
       Number(row.backend_request_count) === 3 &&
       Number(row.cache_miss_count) === 3 &&
       Number(row.cache_hit_count) === 0,
@@ -165,7 +165,7 @@ try {
   const warmRow = uniqueMatchingRow(
     rowsForTenant,
     (row) =>
-      Number(row.segment_count) === 3 &&
+      Number(row.unit_count) === 3 &&
       Number(row.backend_request_count) === 0 &&
       Number(row.cache_miss_count) === 0 &&
       Number(row.cache_hit_count) === 3,
@@ -173,8 +173,8 @@ try {
   const unsupportedRow = uniqueMatchingRow(
     rowsForTenant,
     (row) =>
-      Number(row.segment_count) === 1 &&
-      Number(row.checked_segment_count) === 0 &&
+      Number(row.unit_count) === 1 &&
+      Number(row.checked_unit_count) === 0 &&
       Number(row.backend_request_count) === 0 &&
       Number(row.cache_hit_count) === 0 &&
       Number(row.cache_miss_count) === 0 &&
@@ -184,7 +184,7 @@ try {
   check("cold-row-counters-unique", Boolean(coldRow), {
     matched: rowsForTenant.filter(
       (row) =>
-        Number(row.segment_count) === 3 &&
+        Number(row.unit_count) === 3 &&
         Number(row.backend_request_count) === 3 &&
         Number(row.cache_miss_count) === 3 &&
         Number(row.cache_hit_count) === 0,
@@ -193,7 +193,7 @@ try {
   check("warm-row-counters-unique", Boolean(warmRow), {
     matched: rowsForTenant.filter(
       (row) =>
-        Number(row.segment_count) === 3 &&
+        Number(row.unit_count) === 3 &&
         Number(row.backend_request_count) === 0 &&
         Number(row.cache_miss_count) === 0 &&
         Number(row.cache_hit_count) === 3,
@@ -202,8 +202,8 @@ try {
   check("unsupported-row-counters-unique", Boolean(unsupportedRow), {
     matched: rowsForTenant.filter(
       (row) =>
-        Number(row.segment_count) === 1 &&
-        Number(row.checked_segment_count) === 0 &&
+        Number(row.unit_count) === 1 &&
+        Number(row.checked_unit_count) === 0 &&
         Number(row.backend_request_count) === 0 &&
         Number(row.cache_hit_count) === 0 &&
         Number(row.cache_miss_count) === 0 &&
@@ -256,7 +256,7 @@ try {
     check(
       "cold-row-input-counts",
       Number(coldRow.char_count) === expectedMixedChars &&
-        Number(coldRow.checked_segment_count) === 3 &&
+        Number(coldRow.checked_unit_count) === 3 &&
         Number(coldRow.checked_char_count) === expectedMixedChars &&
         Number(coldRow.backend_char_count) === expectedMixedChars &&
         Number(coldRow.backend_ms_total) > 0,
@@ -264,7 +264,7 @@ try {
         expectedChars: expectedMixedChars,
         actual: {
           chars: coldRow.char_count,
-          checkedSegments: coldRow.checked_segment_count,
+          checkedUnits: coldRow.checked_unit_count,
           checkedChars: coldRow.checked_char_count,
           backendChars: coldRow.backend_char_count,
           backendMsTotal: coldRow.backend_ms_total,
@@ -276,7 +276,7 @@ try {
     check(
       "warm-row-input-counts",
       Number(warmRow.char_count) === expectedMixedChars &&
-        Number(warmRow.checked_segment_count) === 3 &&
+        Number(warmRow.checked_unit_count) === 3 &&
         Number(warmRow.checked_char_count) === expectedMixedChars &&
         Number(warmRow.backend_char_count) === 0 &&
         Number(warmRow.backend_ms_total) === 0,
@@ -284,7 +284,7 @@ try {
         expectedChars: expectedMixedChars,
         actual: {
           chars: warmRow.char_count,
-          checkedSegments: warmRow.checked_segment_count,
+          checkedUnits: warmRow.checked_unit_count,
           checkedChars: warmRow.checked_char_count,
           backendChars: warmRow.backend_char_count,
           backendMsTotal: warmRow.backend_ms_total,
@@ -295,11 +295,11 @@ try {
   if (unsupportedRow) {
     check(
       "unsupported-row-input-counts",
-      Number(unsupportedRow.char_count) === unsupported.segments[0].text.length &&
+      Number(unsupportedRow.char_count) === unsupported.units[0].text.length &&
         Number(unsupportedRow.checked_char_count) === 0 &&
         Number(unsupportedRow.backend_char_count) === 0,
       {
-        expectedChars: unsupported.segments[0].text.length,
+        expectedChars: unsupported.units[0].text.length,
         actual: {
           chars: unsupportedRow.char_count,
           checkedChars: unsupportedRow.checked_char_count,
@@ -311,9 +311,9 @@ try {
 
   const serializedRows = JSON.stringify(rowsForTenant);
   const privacyNeedles = [
-    ...mixed.segments.flatMap((segment) => [segment.text, segment.segmentId]),
-    unsupported.segments[0].text,
-    unsupported.segments[0].segmentId,
+    ...mixed.units.flatMap((unit) => [unit.text, unit.unitId]),
+    unsupported.units[0].text,
+    unsupported.units[0].unitId,
     mixed.documentId,
     unsupported.documentId,
   ];
@@ -329,7 +329,7 @@ try {
     "metering-rows-contain-no-text-or-locators",
     privacyNeedles.every((needle) => !serializedRows.includes(needle)),
     {
-      scannedNeedleClasses: ["segment plaintext", "segmentId", "documentId"],
+      scannedNeedleClasses: ["unit plaintext", "unitId", "documentId"],
       needleCount: privacyNeedles.length,
     },
   );
@@ -348,9 +348,9 @@ const rowFacts = rowsForTenant.map((row) => ({
   capabilityRevision: row.capability_revision,
   detailLevel: row.detail_level,
   counts: {
-    segments: Number(row.segment_count),
+    units: Number(row.unit_count),
     chars: Number(row.char_count),
-    checkedSegments: Number(row.checked_segment_count),
+    checkedUnits: Number(row.checked_unit_count),
     checkedChars: Number(row.checked_char_count),
     responseBytes: Number(row.response_bytes),
     findings: Number(row.finding_count),
@@ -369,7 +369,7 @@ const rowFacts = rowsForTenant.map((row) => ({
 }));
 
 const report = {
-  schema: "language-tools/interactive-metering-probe@1",
+  schema: "language-tools/interactive-metering-probe@2",
   generatedAt: new Date().toISOString(),
   status:
     failures.length === 0 && checks.every((entry) => entry.status === "pass") ? "pass" : "fail",
@@ -467,27 +467,30 @@ async function timedCheck(client, request, name) {
 
 function buildMixedRequest(namespace, token) {
   return checkRequestSchema.parse({
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace: namespace,
     documentId: `interactive-metering-${token}`,
+    unitRegistryRevision: "interactive-metering-registry-2",
     lang: "de",
     detailLevel: "diagnostic",
-    profile: "proofread",
-    segments: [
+    units: [
       {
-        segmentId: `metering-de-${token}`,
-        kind: "paragraph",
+        unitId: `metering-de-${token}`,
+        unitKind: "paragraph",
+        analysisProfile: "prose",
         text: `Das ist ein eindeutiger messtechnischer Testsatz ${token}.`,
       },
       {
-        segmentId: `metering-uk-${token}`,
-        kind: "paragraph",
+        unitId: `metering-uk-${token}`,
+        unitKind: "paragraph",
+        analysisProfile: "prose",
         lang: "uk",
         text: `Це унікальний вимірювальний тестовий текст ${token}.`,
       },
       {
-        segmentId: `metering-ru-${token}`,
-        kind: "paragraph",
+        unitId: `metering-ru-${token}`,
+        unitKind: "paragraph",
+        analysisProfile: "prose",
         lang: "ru",
         text: `Это уникальный измерительный тестовый текст ${token}.`,
       },
@@ -497,16 +500,17 @@ function buildMixedRequest(namespace, token) {
 
 function buildUnsupportedRequest(namespace, token) {
   return checkRequestSchema.parse({
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace: namespace,
     documentId: `interactive-metering-unsupported-${token}`,
+    unitRegistryRevision: "interactive-metering-registry-2",
     lang: "uz",
     detailLevel: "diagnostic",
-    profile: "proofread",
-    segments: [
+    units: [
       {
-        segmentId: `metering-uz-${token}`,
-        kind: "paragraph",
+        unitId: `metering-uz-${token}`,
+        unitKind: "paragraph",
+        analysisProfile: "prose",
         text: `Bu noyob o'lchov sinov matni ${token}.`,
       },
     ],
@@ -602,9 +606,9 @@ function expectedColumns() {
     "contract_version",
     "capability_revision",
     "detail_level",
-    "segment_count",
+    "unit_count",
     "char_count",
-    "checked_segment_count",
+    "checked_unit_count",
     "checked_char_count",
     "response_bytes",
     "finding_count",

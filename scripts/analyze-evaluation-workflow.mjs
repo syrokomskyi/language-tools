@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ANALYZED_LANGUAGES = new Set(["de", "uk", "ru"]);
-const CHUNK_MAX_SEGMENTS = 128;
+const CHUNK_MAX_UNITS = 128;
 const CHUNK_MAX_CHARS = 64_000;
 
 const options = parseArgs(process.argv.slice(2));
@@ -55,7 +55,7 @@ if (!preparationOutput && preparationStep?.name && !options.workflowJson) {
 const chunkMetadata = new Map();
 for (const chunk of preparationOutput?.chunks ?? []) {
   chunkMetadata.set(chunk.index, {
-    segmentCount: chunk.segmentCount,
+    unitCount: chunk.unitCount,
     charCount: chunk.charCount,
     documentCount: chunk.documentCount,
   });
@@ -149,7 +149,7 @@ const summary = {
           ? undefined
           : step.cacheMisses - inputChunk.firstUniqueKeys,
       attempts: step.attempts,
-      segmentCount: step.segmentCount,
+      unitCount: step.unitCount,
       charCount: step.charCount,
       documentCount: step.documentCount,
     };
@@ -363,7 +363,7 @@ function analyzeScheduling(outputScheduling, rows, execution, inputModel, workfl
     return {
       laneIndex: lane.laneIndex,
       estimatedChars: lane.estimatedChars,
-      segmentCount: lane.segmentCount,
+      unitCount: lane.unitCount,
       chunks: lane.chunkIndexes?.length ?? 0,
       chunkIndexes: lane.chunkIndexes ?? [],
       firstChunkIndexes: (lane.chunkIndexes ?? []).slice(0, 8),
@@ -406,19 +406,19 @@ function recomputeSchedulingMetadata(chunkStats, parallelism) {
     .map((chunk) => ({
       index: chunk.chunkIndex,
       charCount: chunk.charCount,
-      segmentCount: chunk.segmentCount,
+      unitCount: chunk.unitCount,
     }))
     .sort(
       (left, right) =>
         right.charCount - left.charCount ||
-        right.segmentCount - left.segmentCount ||
+        right.unitCount - left.unitCount ||
         left.index - right.index,
     );
   const laneCount = Math.min(parallelism, ordered.length);
   const lanes = Array.from({ length: laneCount }, (_, laneIndex) => ({
     laneIndex,
     estimatedChars: 0,
-    segmentCount: 0,
+    unitCount: 0,
     chunkIndexes: [],
   }));
   for (const chunk of ordered) {
@@ -430,7 +430,7 @@ function recomputeSchedulingMetadata(chunkStats, parallelism) {
     }
     selected.chunkIndexes.push(chunk.index);
     selected.estimatedChars += chunk.charCount;
-    selected.segmentCount += chunk.segmentCount;
+    selected.unitCount += chunk.unitCount;
   }
   return {
     algorithm: "greedy-char-lpt-v1",
@@ -444,7 +444,7 @@ function canonicalSchedulingAssignment(scheduling) {
     (scheduling.lanes ?? []).map((lane) => [
       lane.laneIndex,
       lane.estimatedChars,
-      lane.segmentCount,
+      lane.unitCount,
       lane.chunkIndexes ?? [],
     ]),
   );
@@ -616,7 +616,7 @@ function analyzeArtifactLifecycle({
           ? evidenceRef === `sha256:${finalEvidenceObjects[0].sha256}`
           : undefined,
       schemaValid: finalEvidenceObjects[0]?.schema
-        ? finalEvidenceObjects[0].schema === "language-tools/evaluation-evidence@1"
+        ? finalEvidenceObjects[0].schema === "language-tools/evaluation-evidence@2"
         : undefined,
     },
     cacheArtifacts: cachePrefix
@@ -624,11 +624,11 @@ function analyzeArtifactLifecycle({
           prefix: cachePrefix,
           ...summarize(cacheObjects),
           classes: {
-            segments: summarize(cacheObjects.filter((object) => object.key.includes("/segments/"))),
+            units: summarize(cacheObjects.filter((object) => object.key.includes("/units/"))),
             chunkPacks: summarize(cacheObjects.filter((object) => object.key.includes("/chunks/"))),
             other: summarize(
               cacheObjects.filter(
-                (object) => !object.key.includes("/segments/") && !object.key.includes("/chunks/"),
+                (object) => !object.key.includes("/units/") && !object.key.includes("/chunks/"),
               ),
             ),
           },
@@ -665,8 +665,8 @@ function analyzeInputModel(path, rows = []) {
   }
   const flat = [];
   for (const document of bundle.corpus.documents) {
-    for (const segment of document.segments) {
-      flat.push({ document, segment });
+    for (const unit of document.units) {
+      flat.push({ document, unit });
     }
   }
   const chunks = [];
@@ -682,13 +682,12 @@ function analyzeInputModel(path, rows = []) {
   for (const item of flat) {
     if (
       current.length > 0 &&
-      (current.length >= CHUNK_MAX_SEGMENTS ||
-        currentChars + item.segment.text.length > CHUNK_MAX_CHARS)
+      (current.length >= CHUNK_MAX_UNITS || currentChars + item.unit.text.length > CHUNK_MAX_CHARS)
     ) {
       flush();
     }
     current.push(item);
-    currentChars += item.segment.text.length;
+    currentChars += item.unit.text.length;
   }
   flush();
 
@@ -696,21 +695,21 @@ function analyzeInputModel(path, rows = []) {
   const chunksByKey = new Map();
   const occurrencesByKey = new Map();
   const distinctLookupsByChunk = [];
-  let analyzedSegments = 0;
+  let analyzedUnits = 0;
   let analyzedChars = 0;
   chunks.forEach((chunk, chunkIndex) => {
     const keysInChunk = new Set();
-    for (const { document, segment } of chunk) {
-      const lang = segment.lang ?? document.lang;
+    for (const { document, unit } of chunk) {
+      const lang = unit.lang ?? document.lang;
       if (!ANALYZED_LANGUAGES.has(lang)) {
         continue;
       }
-      analyzedSegments += 1;
-      analyzedChars += segment.text.length;
-      const key = JSON.stringify([lang, segment.kind ?? null, segment.text]);
+      analyzedUnits += 1;
+      analyzedChars += unit.text.length;
+      const key = JSON.stringify([lang, unit.analysisProfile, unit.text]);
       keysInChunk.add(key);
       if (!firstByKey.has(key)) {
-        firstByKey.set(key, { chunkIndex, chars: segment.text.length });
+        firstByKey.set(key, { chunkIndex, chars: unit.text.length });
       }
       if (!chunksByKey.has(key)) {
         chunksByKey.set(key, new Set());
@@ -785,8 +784,8 @@ function analyzeInputModel(path, rows = []) {
     tenantNamespace: bundle.tenantNamespace,
     chunks: chunks.length,
     documents: bundle.corpus.documents.length,
-    segments: flat.length,
-    analyzedSegments,
+    units: flat.length,
+    analyzedUnits,
     analyzedChars,
     firstUniqueKeys: firstByKey.size,
     firstUniqueChars: [...firstByKey.values()].reduce((sum, entry) => sum + entry.chars, 0),
@@ -803,14 +802,14 @@ function analyzeInputModel(path, rows = []) {
       actualMissOverhead: actualCacheMisses - firstByKey.size,
       executionExpectedMinusActual:
         executionOrderFirstOverlap.expectedColdCacheMisses - actualCacheMisses,
-      note: "Boolean chunk-overlap cache-race model. It uses exact key membership and measured chunk intervals but not intra-chunk key timing, so it is explanatory evidence rather than a correctness contract.",
+      note: "Boolean chunk-overlap cache-race model. It uses exact semantic backend-output key membership and measured chunk intervals but not intra-chunk key timing, so it is explanatory evidence rather than a correctness contract.",
     },
     chunkStatsNote:
       "per-chunk first-use counts are input-order diagnostics; after lane reordering only the aggregate firstUniqueKeys count is an execution-independent cold-cache lower bound",
     chunkStats: distinctLookupsByChunk.map((distinctKeys, chunkIndex) => ({
       chunkIndex,
-      segmentCount: chunks[chunkIndex].length,
-      charCount: chunks[chunkIndex].reduce((sum, item) => sum + item.segment.text.length, 0),
+      unitCount: chunks[chunkIndex].length,
+      charCount: chunks[chunkIndex].reduce((sum, item) => sum + item.unit.text.length, 0),
       distinctKeys,
       firstUniqueKeys: firstUniqueByChunk[chunkIndex].keys,
       firstUniqueChars: firstUniqueByChunk[chunkIndex].chars,
@@ -993,7 +992,7 @@ function compareStaticSchedulingAlgorithms({
   const chunks = chunkStats
     .map((chunk) => ({
       index: chunk.chunkIndex,
-      segmentCount: chunk.segmentCount,
+      unitCount: chunk.unitCount,
       charCount: chunk.charCount,
       baselineDurationSeconds: baselineDurationByChunk.get(chunk.chunkIndex),
     }))
@@ -1003,7 +1002,7 @@ function compareStaticSchedulingAlgorithms({
       (chunk) =>
         typeof chunk.baselineDurationSeconds !== "number" ||
         typeof chunk.charCount !== "number" ||
-        typeof chunk.segmentCount !== "number",
+        typeof chunk.unitCount !== "number",
     )
   ) {
     return undefined;
@@ -1048,7 +1047,7 @@ function compareStaticSchedulingAlgorithms({
     [...chunks].sort(
       (left, right) =>
         right.charCount - left.charCount ||
-        right.segmentCount - left.segmentCount ||
+        right.unitCount - left.unitCount ||
         left.index - right.index,
     ),
     (chunk) => chunk.charCount,
@@ -1112,7 +1111,7 @@ function publicWorkflowOutput(output) {
           lanes: output.scheduling.lanes?.map((lane) => ({
             laneIndex: lane.laneIndex,
             estimatedChars: lane.estimatedChars,
-            segmentCount: lane.segmentCount,
+            unitCount: lane.unitCount,
             chunks: lane.chunkIndexes?.length ?? 0,
           })),
         }

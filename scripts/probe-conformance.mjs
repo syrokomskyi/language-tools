@@ -75,15 +75,18 @@ const startedAt = new Date();
 const results = [];
 for (const testCase of corpus.cases) {
   const request = {
-    schema: "language-tools/check-request@1",
+    schema: "language-tools/check-request@2",
     tenantNamespace,
     documentId: testCase.documentId,
+    unitRegistryRevision: testCase.unitRegistryRevision,
     lang: testCase.lang,
     detailLevel: "diagnostic",
-    segments: [
+    units: [
       {
-        segmentId: testCase.segmentId,
+        unitId: testCase.unitId,
         text: testCase.text,
+        unitKind: testCase.unitKind,
+        analysisProfile: testCase.analysisProfile,
       },
     ],
   };

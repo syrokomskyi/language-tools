@@ -55,7 +55,7 @@ if (transport === "artifact") {
     throw new Error("--transport artifact requires an inline inputBundle in the input file");
   }
   const artifactRequest = stripUndefined({
-    schema: "language-tools/evaluation-input-artifact-create@1",
+    schema: "language-tools/evaluation-input-artifact-create@2",
     tenantNamespace: parsed.data.tenantNamespace,
     inputBundle: parsed.data.inputBundle,
     client: parsed.data.client,
@@ -155,7 +155,7 @@ function summarize(final, events, inputDigest) {
   const findingsByRule = countBy(findings, (finding) => finding.finding?.rule?.id ?? "unknown");
   const coverageViolations = evidence.coverage?.violations ?? [];
   return {
-    schema: "language-tools/evaluation-measurement-summary@1",
+    schema: "language-tools/evaluation-measurement-summary@2",
     measuredAt: new Date().toISOString(),
     transport,
     artifact: artifact

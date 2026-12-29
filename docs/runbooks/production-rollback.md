@@ -80,6 +80,7 @@ Do not use `--bypass-deployment-checks` merely because rollback is urgent. Secre
 - D1 migrations are forward-only operational history. Never roll back production data by deleting tables, rows, objects, or evidence as part of a routine Worker rollback.
 - Additive migrations may remain in place when rolling back to a compatible older Worker version.
 - `0002_interactive_check_metering.sql` is additive. Its presence does not require the older infrastructure-only production Worker to use the metering table, but any metering-dependent Worker deployment must happen only after that migration is applied.
+- `0003_semantic_unit_counts.sql` renames operational count metadata and adds excluded-unit counters. A Worker build that expects semantic-unit metadata must never be rolled back across that migration boundary unless compatibility has been explicitly verified; the migration itself remains forward-only operational history.
 - If the target rollback version cannot tolerate the current migration state, stop. That is a deployment-compatibility incident requiring explicit operator decision, not a reason to mutate production data destructively.
 - R2 evidence artifacts are immutable evidence and are never rewritten as part of rollback.
 - Cache artifacts may become unreachable after a semantic rollback. They are subject to the conservative orphan lifecycle; do not manually delete unknown cache objects during incident rollback.

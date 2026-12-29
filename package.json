@@ -30,7 +30,6 @@
     "probe:cache-orphan-lifecycle": "node scripts/probe-cache-orphan-lifecycle.mjs",
     "probe:production-controls": "node scripts/probe-production-controls.mjs",
     "probe:observability-privacy": "node scripts/probe-observability-privacy.mjs",
-    "probe:shadow-migration": "node scripts/probe-shadow-migration.mjs",
     "probe:capability-composition": "node scripts/probe-capability-composition.mjs",
     "probe:interactive-metering": "node scripts/probe-interactive-metering.mjs"
   },

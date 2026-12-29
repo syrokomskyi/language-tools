@@ -9,8 +9,8 @@ import { parse as parseYaml } from "yaml";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const defaultTokenEnv = `${root}/artifacts/provisioning/dev-service-token.env`;
 const APPROVED_NEW_FINDING_CLASSES = {
-  UPPERCASE_SENTENCE_START: "segment-atomic-sentence-context",
-  COMMA_PARENTHESIS_WHITESPACE: "segment-atomic-punctuation-context",
+  UPPERCASE_SENTENCE_START: "unit-atomic-sentence-context",
+  COMMA_PARENTHESIS_WHITESPACE: "unit-atomic-punctuation-context",
   ALT_SPELLING: "uk-spelling-standard-diff",
 };
 const {
@@ -101,42 +101,40 @@ if (options.baseUrl) {
   }
 }
 
-const segmentById = new Map();
+const unitById = new Map();
 const corpusLanguages = new Set();
-let corpusSegments = 0;
+let corpusUnits = 0;
 let corpusCharacters = 0;
 for (const document of createRequest.inputBundle.corpus.documents) {
-  for (const segment of document.segments) {
-    const id = `${document.documentId}\0${segment.segmentId}`;
-    if (segmentById.has(id)) {
-      throw new Error(
-        `duplicate corpus segment identity: ${document.documentId}/${segment.segmentId}`,
-      );
+  for (const unit of document.units) {
+    const id = `${document.documentId}\0${unit.unitId}`;
+    if (unitById.has(id)) {
+      throw new Error(`duplicate corpus unit identity: ${document.documentId}/${unit.unitId}`);
     }
-    segmentById.set(id, segment);
-    corpusSegments += 1;
-    corpusCharacters += segment.text.length;
-    corpusLanguages.add(segment.lang ?? document.lang);
+    unitById.set(id, unit);
+    corpusUnits += 1;
+    corpusCharacters += unit.text.length;
+    corpusLanguages.add(unit.lang ?? document.lang);
   }
 }
 
 const coverageFactIds = new Set();
 const coverageIssues = [];
 for (const fact of evidence.coverage?.facts ?? []) {
-  const id = `${fact.documentId}\0${fact.segmentId}`;
-  if (!segmentById.has(id)) {
+  const id = `${fact.documentId}\0${fact.unitId}`;
+  if (!unitById.has(id)) {
     coverageIssues.push(
-      `coverage fact does not map to corpus segment: ${fact.documentId}/${fact.segmentId}`,
+      `coverage fact does not map to corpus unit: ${fact.documentId}/${fact.unitId}`,
     );
     continue;
   }
   if (coverageFactIds.has(id)) {
-    coverageIssues.push(`duplicate coverage fact: ${fact.documentId}/${fact.segmentId}`);
+    coverageIssues.push(`duplicate coverage fact: ${fact.documentId}/${fact.unitId}`);
     continue;
   }
   coverageFactIds.add(id);
 }
-const missingCoverageFacts = corpusSegments - coverageFactIds.size;
+const missingCoverageFacts = corpusUnits - coverageFactIds.size;
 
 const ignoredWords = new Set(legacyConfig.ignoreWords ?? []);
 const legacyExactKeys = new Set();
@@ -167,16 +165,14 @@ let newFindings = 0;
 for (const item of evidence.findings ?? []) {
   const language = item.lang;
   findingsByLanguage.set(language, (findingsByLanguage.get(language) ?? 0) + 1);
-  const segment = segmentById.get(`${item.documentId}\0${item.segmentId}`);
-  if (!segment) {
+  const unit = unitById.get(`${item.documentId}\0${item.unitId}`);
+  if (!unit) {
     findingsUnmapped += 1;
-    structuralIssues.push(
-      `finding does not map to corpus segment: ${item.documentId}/${item.segmentId}`,
-    );
+    structuralIssues.push(`finding does not map to corpus unit: ${item.documentId}/${item.unitId}`);
     continue;
   }
   findingsMapped += 1;
-  const path = segment.locator?.label ?? "";
+  const path = unit.locator?.label ?? "";
   const finding = item.finding;
   if (
     typeof finding?.rule?.id !== "string" ||
@@ -185,17 +181,17 @@ for (const item of evidence.findings ?? []) {
     typeof finding?.matchedText !== "string" ||
     !Array.isArray(finding?.replacements)
   ) {
-    structuralIssues.push(`finding has incomplete shape: ${item.documentId}/${item.segmentId}`);
+    structuralIssues.push(`finding has incomplete shape: ${item.documentId}/${item.unitId}`);
     continue;
   }
   if (
     finding.offset < 0 ||
     finding.length <= 0 ||
-    finding.offset + finding.length > segment.text.length ||
-    segment.text.slice(finding.offset, finding.offset + finding.length) !== finding.matchedText
+    finding.offset + finding.length > unit.text.length ||
+    unit.text.slice(finding.offset, finding.offset + finding.length) !== finding.matchedText
   ) {
     structuralIssues.push(
-      `finding offset/length/matched-text mismatch: ${item.documentId}/${item.segmentId}`,
+      `finding offset/length/matched-text mismatch: ${item.documentId}/${item.unitId}`,
     );
   }
 
@@ -268,13 +264,12 @@ const unsupportedLanguageFindings = [...findingsByLanguage.entries()]
   .map(([language, count]) => ({ language, count }));
 
 const reasons = [];
-if (findingsUnmapped > 0)
-  reasons.push(`${findingsUnmapped} finding(s) do not map to corpus segments`);
+if (findingsUnmapped > 0) reasons.push(`${findingsUnmapped} finding(s) do not map to corpus units`);
 if (structuralIssues.length > 0)
   reasons.push(`${structuralIssues.length} structural finding issue(s)`);
 if (coverageIssues.length > 0) reasons.push(`${coverageIssues.length} coverage fact issue(s)`);
 if (missingCoverageFacts !== 0)
-  reasons.push(`${missingCoverageFacts} corpus segment(s) missing coverage facts`);
+  reasons.push(`${missingCoverageFacts} corpus unit(s) missing coverage facts`);
 if (unsupportedLanguageFindings.length > 0) {
   reasons.push(
     `findings for unsupported language(s): ${unsupportedLanguageFindings.map((entry) => entry.language).join(", ")}`,
@@ -285,7 +280,7 @@ if (unexplainedNewFindings.length > 0) {
 }
 
 const report = {
-  schema: "language-tools/private-conformance-report@1",
+  schema: "language-tools/private-conformance-report@2",
   generatedAt: new Date().toISOString(),
   inputs: {
     createRequest: artifactFacts(createRequestPath, createRequestBytes),
@@ -298,7 +293,7 @@ const report = {
     tenantNamespace: createRequest.tenantNamespace,
     detailLevel: createRequest.detailLevel,
     documents: createRequest.inputBundle.corpus.documents.length,
-    segments: corpusSegments,
+    units: corpusUnits,
     characters: corpusCharacters,
     languages: [...corpusLanguages].sort(),
   },
@@ -337,7 +332,7 @@ const report = {
       }
     : undefined,
   structural: {
-    corpusSegments,
+    corpusUnits,
     coverageFactIds: coverageFactIds.size,
     missingCoverageFacts,
     coverageIssues: coverageIssues.length,
@@ -369,7 +364,7 @@ const report = {
     staleByLanguage: mapToObject(staleByLanguage),
     staleByRule: mapToObject(staleByRule),
     interpretation:
-      "The legacy baseline was produced by LanguageTool 6.7 over page-level joined segments. Segment-atomic LanguageTool 6.8 analysis intentionally changes sentence/punctuation context and may include spelling-standard updates, so matched/ignored/new/stale counts are reconciliation evidence, not a byte-parity requirement.",
+      "The legacy baseline was produced by LanguageTool 6.7 over page-level joined text. Unit-atomic LanguageTool 6.8 analysis intentionally changes sentence/punctuation context and may include spelling-standard updates, so matched/ignored/new/stale counts are reconciliation evidence, not a byte-parity requirement.",
   },
   verdict: {
     status: reasons.length === 0 ? "pass" : "fail",

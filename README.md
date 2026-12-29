@@ -1,6 +1,6 @@
 # Warpgogol Language Tools
 
-Backend-neutral proofreading and language-quality infrastructure for machine consumers.
+Backend-neutral language-quality infrastructure for machine consumers.
 
 This repository contains the product-owned implementation of the Language Tools platform kernel:
 
@@ -29,13 +29,13 @@ Implemented in the current product slice, with most behavioral evidence still is
 - measurement-only interactive `/v1/check` tenant metering with versioned D1 metadata rows, cold/warm backend/cache cost counters, bounded 30-day lifecycle retention, fail-closed metering availability, and machine-visible `/v1/capabilities` disclosure;
 - machine-visible `/v1/capabilities` production-control disclosure and enforced result/evidence byte caps for sync check responses, evaluation evidence artifacts, and evaluation result responses;
 - privacy-safe authenticated deployment identity through `productRevision` in `/v1/health`;
-- chunked asynchronous execution for corpora up to the typed v1 evaluation caps;
-- tenant-scoped encrypted segment-atomic cache artifacts with immutable write-once R2 keys, HMAC-scoped cache identity, AEAD-protected findings, and cache hit/miss/write/invalid-artifact evidence;
-- representative isolated-dev full-corpus cold/warm asynchronous measurements over 28,340 segments, including exact cold-cache scheduling counters, exact cold/warm semantic-evidence equality for the measured revision, warm zero-container/non-wake evidence, artifact cleanup verification, and marginal usage/cost arithmetic;
-- segment-atomic mixed-language analysis for `uk`, `de`, and `ru`;
+- chunked asynchronous execution for corpora up to the typed evaluation caps;
+- tenant-scoped encrypted semantic-unit cache artifacts with immutable write-once R2 keys, HMAC-scoped cache identity, AEAD-protected findings, and cache hit/miss/write/invalid-artifact evidence;
+- historical isolated-dev full-corpus cold/warm asynchronous measurements over 28,340 pre-contract positional text items, including scheduling/cache/cost evidence for the retired input generation; those measurements are capacity history, not current `@2` semantic-unit conformance evidence;
+- semantic-unit mixed-language analysis for `uk`, `de`, and `ru`;
 - explicit unsupported-language coverage facts, currently including honest `uz` non-coverage;
 - closed detail levels `minimal`, `standard`, and `diagnostic`;
-- zero-retention sync processing for input text and exact matched substrings bounded to 256 Unicode code points in findings; sync metering stores no text, documentId, segmentId, finding content, or client network metadata—only bounded tenant identity metadata, usage/cost counters, contract/capability revisions, detail level, typed error codes, and lifecycle timestamps for up to 30 days plus the next scheduled cleanup;
+- zero-retention sync processing for input text and exact matched substrings bounded to 256 Unicode code points in findings; sync metering stores no text, documentId, unitId, finding content, or client network metadata—only bounded tenant identity metadata, usage/cost counters, contract/capability revisions, detail level, typed error codes, and lifecycle timestamps for up to 30 days plus the next scheduled cleanup;
 - Cloudflare Access service-token authentication with manual `Cf-Access-Jwt-Assertion` validation when configured;
 - scale-to-zero-oriented container coordination with bounded concurrency, typed Durable Object RPC, readiness/provenance probes, a custom four-vCPU container shape, and repeated isolated-dev scale-down observations including post-async and post-cache measurements;
 - deterministic build inputs for the LanguageTool upstream commit and container base-image digests;
@@ -47,14 +47,13 @@ Implemented in the current product slice, with most behavioral evidence still is
 
 Not implemented or not decided yet:
 
-- semantic release diffing for authoritative Werkstatt release integration; the machine-readable shadow-reconciliation contracts and fail-closed reference probe do not implement this lane, and runtime evaluation evidence still reports `semanticDiff.status: "not-requested"`;
+- semantic release diffing for authoritative Werkstatt release integration; runtime evaluation evidence still reports `semanticDiff.status: "not-requested"`, and no service-side positional-shadow migration lane remains;
 - refresh of the existing production Worker/Container/D1 deployment to the current source, with migration/current-build evidence;
 - final operator-approved production numeric capacity/rate/cost/abuse thresholds beyond the conservative machine-visible baseline;
 - production implementation/rehearsal of the operator-approved staged observability posture, including scoped access, export review, and post-initial-window trace-sampling review;
 - Werkstatt-side rollback switch implementation and pre-cutover rehearsal; the initial rollback owner/trigger posture is operator-approved;
-- targeted review/resolution of gated shadow-migration classes, especially positional identity ambiguity, missing matched text/segments, and `backend-no-longer-reports`;
 - numeric sync interactive frequency/cost `429` enforcement, currently honestly disclosed as `not-configured`;
-- Werkstatt shadow adapter, production shadow usage, authoritative consumer cutover, and post-cutover legacy decommissioning.
+- Werkstatt producer semantic-unit projection, controlled production adoption, authoritative consumer cutover, and post-cutover legacy decommissioning.
 
 ## Repository layout
 
@@ -115,7 +114,7 @@ pnpm provision:prod
 
 `pnpm types` generates machine-local Worker/binding types under ignored `.cloudflare/` output. It is required before `build:check` in a clean checkout because the Worker typecheck consumes those generated types.
 
-`pnpm provision:dev` and `pnpm provision:prod` are safe by default: they only render and validate the corresponding provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. In apply mode the provisioning flow resolves the environment's configured D1 database (`language-tools-dev-evaluations` or `language-tools-evaluations`), applies pending files from `packages/worker/migrations` with Cloudflare's default `d1_migrations` bookkeeping before deployment, and deploys the Worker with that explicit database id. `--no-deploy` still performs the D1 migration check/application but skips only the Worker deployment and post-deploy verification. The initial migration is adoptive: its `IF NOT EXISTS` statements match the pre-migration runtime-created schema, so existing isolated-dev rows are preserved while future schema changes must use new numbered migration files rather than editing `0001_initial_evaluation_schema.sql`. `0002_interactive_check_metering.sql` is additive and creates the metadata-only interactive metering table/indexes; provisioning mechanically verifies exact columns/indexes and preserves pre-existing evaluation/artifact/metering row counts. Non-production retention verification may use `LANGUAGE_TOOLS_DEV_CRON_SCHEDULE` and the three `LANGUAGE_TOOLS_DEV_*_RETENTION_MS` deployment-time inputs; those inputs are shorten-only, production config forces them empty, and accelerated isolated-dev use must be followed by restoration of the normal schedule/defaults. `pnpm probe:retention-efficacy` is the controlled fixture harness documented in the retention evidence rather than a default local test. `pnpm probe:failure-injection-privacy` is the controlled isolated-dev failure/privacy harness documented in the failure-injection evidence; it requires deliberate temporary non-production activation and must be followed by restoration of the empty injection binding. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence, `docs/evidence/artifact-input-bundles-2026-12-25.md` for artifact/reference input-transport evidence, `docs/evidence/backend-admission-2026-12-25.md` for admission/serialization evidence and remaining rate-policy gaps, `docs/evidence/retention-efficacy-2026-12-25.md` for controlled deletion-efficacy evidence, and `docs/evidence/failure-injection-privacy-2026-12-25.md` for controlled backend-failure retry/classification/privacy evidence, `docs/evidence/interactive-metering-2026-12-26.md` for measurement-only interactive metering evidence, `docs/evidence/d1-migrations-2026-12-25.md` for versioned evaluation D1 migration/adoption evidence, `docs/evidence/production-readiness-closure-2026-12-26.md` for the local/unit/dry-run production-readiness closure evidence, and `docs/evidence/operator-production-policy-decisions-2026-12-26.md` for the operator-approved initial production policy posture.
+`pnpm provision:dev` and `pnpm provision:prod` are safe by default: they only render and validate the corresponding provisioning plan. Remote mutation/deployment requires the deliberate `--apply` form and Cloudflare authentication. Remote drift requires explicit `--reconcile`; secret rotation requires `--rotate-secret` and uses a bounded overlap before revoking the previous secret after successful verification. Verification failures are preserved in the structured provisioning result instead of hiding partial Access/deployment success. In apply mode the provisioning flow resolves the environment's configured D1 database (`language-tools-dev-evaluations` or `language-tools-evaluations`), applies pending files from `packages/worker/migrations` with Cloudflare's default `d1_migrations` bookkeeping before deployment, and deploys the Worker with that explicit database id. `--no-deploy` still performs the D1 migration check/application but skips only the Worker deployment and post-deploy verification. The initial migration is adoptive: its `IF NOT EXISTS` statements match the pre-migration runtime-created schema, so existing isolated-dev rows are preserved while future schema changes must use new numbered migration files rather than editing `0001_initial_evaluation_schema.sql`. `0002_interactive_check_metering.sql` is additive and creates the metadata-only interactive metering table/indexes. `0003_semantic_unit_counts.sql` renames positional count metadata to unit vocabulary and adds plaintext-free excluded-unit counters without changing payload retention semantics; provisioning mechanically verifies exact columns/indexes and preserves pre-existing evaluation/artifact/metering row counts. Non-production retention verification may use `LANGUAGE_TOOLS_DEV_CRON_SCHEDULE` and the three `LANGUAGE_TOOLS_DEV_*_RETENTION_MS` deployment-time inputs; those inputs are shorten-only, production config forces them empty, and accelerated isolated-dev use must be followed by restoration of the normal schedule/defaults. `pnpm probe:retention-efficacy` is the controlled fixture harness documented in the retention evidence rather than a default local test. `pnpm probe:failure-injection-privacy` is the controlled isolated-dev failure/privacy harness documented in the failure-injection evidence; it requires deliberate temporary non-production activation and must be followed by restoration of the empty injection binding. See `docs/evidence/platform-kernel-2026-12-24.md` for local platform evidence, `docs/evidence/remote-dev-2026-12-24.md` for isolated-dev platform evidence, `docs/evidence/async-evaluations-2026-12-25.md` for the first async-evaluation evidence, `docs/evidence/evaluation-cache-2026-12-25.md` for cache/chunked-execution evidence, `docs/evidence/representative-corpus-measurement-2026-12-25.md` for representative full-corpus cold/warm measurement evidence, `docs/evidence/artifact-input-bundles-2026-12-25.md` for artifact/reference input-transport evidence, `docs/evidence/backend-admission-2026-12-25.md` for admission/serialization evidence and remaining rate-policy gaps, `docs/evidence/retention-efficacy-2026-12-25.md` for controlled deletion-efficacy evidence, and `docs/evidence/failure-injection-privacy-2026-12-25.md` for controlled backend-failure retry/classification/privacy evidence, `docs/evidence/interactive-metering-2026-12-26.md` for measurement-only interactive metering evidence, `docs/evidence/d1-migrations-2026-12-25.md` for versioned evaluation D1 migration/adoption evidence, `docs/evidence/production-readiness-closure-2026-12-26.md` for the local/unit/dry-run production-readiness closure evidence, and `docs/evidence/operator-production-policy-decisions-2026-12-26.md` for the operator-approved initial production policy posture.
 
 Container evidence build:
 
@@ -131,17 +130,7 @@ Measurement harness:
 pnpm measure -- --base-url http://localhost:5173 --iterations 20 --concurrency 1 --observe-local-container
 ```
 
-A representative evaluation-create body can be built locally from read-only Werkstatt text-corpus evidence without mutating Werkstatt:
-
-```sh
-node scripts/build-werkstatt-evaluation-input.mjs \
-  --corpus /path/to/text-corpus.json \
-  --output artifacts/measurements/evaluation-create.json \
-  --bundle-revision <measurement-revision> \
-  --detail-level minimal \
-  --idempotency-key <measurement-key> \
-  --tenant-namespace <measurement-tenant>
-```
+A representative evaluation-create body must already be a producer-projected `evaluation-create@2` semantic-unit bundle. Language Tools intentionally does not adapt positional Werkstatt corpus paths: the producer owns semantic unit identity, `unitKind`, `analysisProfile`, and `unitRegistryRevision` before submission.
 
 A validated evaluation-create body can be submitted and polled without writing another plaintext final-evidence copy locally:
 

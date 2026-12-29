@@ -32,6 +32,8 @@ type MeasurementSample = {
   backendServiceMs?: number;
   resultTotalMs?: number;
   coverageStatus?: string;
+  unitCount?: number;
+  checkedUnitCount?: number;
   findingCount?: number;
 };
 
@@ -81,7 +83,7 @@ async function main(): Promise<void> {
     .sort((a, b) => a - b);
 
   const report = {
-    schema: "language-tools/measurement-report@1",
+    schema: "language-tools/measurement-report@2",
     generatedAt: new Date().toISOString(),
     startedAt: startedAt.toISOString(),
     target: {
@@ -220,26 +222,30 @@ async function timedCheck(
   const started = performance.now();
   try {
     const response = await client.check({
-      schema: "language-tools/check-request@1",
+      schema: "language-tools/check-request@2",
       tenantNamespace: options.tenantNamespace,
       documentId: `measurement-${startedAt.toISOString()}`,
+      unitRegistryRevision: "language-tools-measurement-registry-2",
       lang: "de",
       detailLevel: "diagnostic",
-      segments: [
+      units: [
         {
-          segmentId: "measurement-de",
-          kind: "paragraph",
+          unitId: "measurement-de",
+          unitKind: "paragraph",
+          analysisProfile: "prose",
           text: "Das ist ein kurzer messtechnischer Testsatz.",
         },
         {
-          segmentId: "measurement-uk",
-          kind: "paragraph",
+          unitId: "measurement-uk",
+          unitKind: "paragraph",
+          analysisProfile: "prose",
           lang: "uk",
           text: "Це короткий вимірювальний тестовий текст.",
         },
         {
-          segmentId: "measurement-ru",
-          kind: "paragraph",
+          unitId: "measurement-ru",
+          unitKind: "paragraph",
+          analysisProfile: "prose",
           lang: "ru",
           text: "Это короткий измерительный тестовый текст.",
         },
@@ -290,6 +296,8 @@ function sampleFromResponse(
       : undefined,
     resultTotalMs: firstResult?.diagnostics?.timings?.totalMs,
     coverageStatus: response.coverage.status,
+    unitCount: response.coverage.facts.length,
+    checkedUnitCount: response.coverage.facts.filter((fact) => fact.checked).length,
     findingCount: response.results.reduce((sum, result) => sum + result.findings.length, 0),
   };
 }

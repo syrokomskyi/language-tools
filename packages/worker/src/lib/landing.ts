@@ -4,7 +4,7 @@ const html = `<!doctype html>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Warpgogol Language Tools</title>
-    <meta name="description" content="Backend-neutral proofreading and language-quality infrastructure by Warpgogol.">
+    <meta name="description" content="Backend-neutral language-quality infrastructure by Warpgogol.">
     <style>
       :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
       body { margin: 0; line-height: 1.55; }
@@ -21,7 +21,7 @@ const html = `<!doctype html>
       <div class="badge">Warpgogol infrastructure</div>
       <h1>Language Tools</h1>
       <p>
-        Backend-neutral proofreading and language-quality evaluation for machine consumers.
+        Backend-neutral language-quality evaluation for machine consumers.
         The service exposes a small typed API, explicit language-capability truth,
         tenant-isolated analysis semantics, and privacy-preserving evidence.
       </p>

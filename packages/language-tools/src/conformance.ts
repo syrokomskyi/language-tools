@@ -3,7 +3,7 @@ import { CAPABILITY_REVISION } from "./constants.js";
 import { languageStatusSchema, type CheckResponse } from "./schemas.js";
 
 export const CONFORMANCE_FIXTURE_SCHEMA = "language-tools/conformance-fixture@2";
-export const CONFORMANCE_REPORT_SCHEMA = "language-tools/conformance-report@1";
+export const CONFORMANCE_REPORT_SCHEMA = "language-tools/conformance-report@2";
 export const CONFORMANCE_DIMENSIONS = [
   "spelling",
   "grammar",
