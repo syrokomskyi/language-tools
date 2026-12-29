@@ -1,14 +1,15 @@
 ---
 id: RFC-0001
 title: "Define the semantic text-unit evaluation input contract"
-status: draft
+status: accepted
 kind: contract
 scope: workspace
 owners:
   - architecture
-reviewers: []
+reviewers:
+  - human:andrii-syrokomskyi
 createdAt: 2026-12-28
-updatedAt: 2026-12-28
+updatedAt: 2026-12-29
 enhancedAt: 2026-12-28
 implementedAt:
 closedAt:
