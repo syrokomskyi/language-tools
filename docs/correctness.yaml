@@ -6,6 +6,172 @@
 #   pnpm exec forge correctness.manifest.validate
 # Reference: node_modules/@warpgogol/forge/docs/reference/correctness-manifest.md
 schema: forge/correctness-manifest@1
-entries: []
-support: []
+entries:
+  - id: CM-semantic-input-01
+    source: rfc-ac
+    ref: RFC-0001/AC-1
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-02
+    source: rfc-ac
+    ref: RFC-0001/AC-2
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-03
+    source: rfc-ac
+    ref: RFC-0001/AC-3
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-04
+    source: rfc-ac
+    ref: RFC-0001/AC-4
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-05
+    source: rfc-ac
+    ref: RFC-0001/AC-5
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-06
+    source: rfc-ac
+    ref: RFC-0001/AC-6
+    seam: other
+    anchors: [INV-unit-identity-01, INV-finding-identity-01, INV-unit-policy-schema-01]
+    oracles:
+      - check: test:packages/worker/test/segment-analysis.test.ts
+        substrate: L0
+      - check: test:packages/language-tools/test/crypto.test.ts
+        substrate: L1
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-07
+    source: rfc-ac
+    ref: RFC-0001/AC-7
+    seam: other
+    anchors: [INV-unit-evidence-01]
+    oracles:
+      - check: test:packages/worker/test/evaluation-engine.test.ts
+        substrate: L0
+  - id: CM-semantic-input-08
+    source: rfc-ac
+    ref: RFC-0001/AC-8
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-09
+    source: rfc-ac
+    ref: RFC-0001/AC-9
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-semantic-input-10
+    source: rfc-ac
+    ref: RFC-0001/AC-10
+    seam: other
+    anchors: [INV-unit-evidence-01]
+    oracles:
+      - check: test:packages/worker/test/evaluation-engine.test.ts
+        substrate: L0
+  - id: CM-semantic-input-11
+    source: rfc-ac
+    ref: RFC-0001/AC-11
+    seam: other
+    anchors: [INV-semantic-input-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-analysis-semantics-01
+    source: rfc-ac
+    ref: RFC-0002/AC-1
+    seam: other
+    anchors: [INV-analysis-matrix-01]
+    oracles:
+      - check: test:packages/language-tools/test/analysis-profile-matrix.test.ts
+        substrate: L1
+  - id: CM-analysis-semantics-02
+    source: rfc-ac
+    ref: RFC-0002/AC-2
+    seam: other
+    anchors: [INV-backend-rule-treatment-01]
+    oracles:
+      - check: test:packages/worker/test/languagetool.test.ts
+        substrate: L0
+  - id: CM-analysis-semantics-03
+    source: rfc-ac
+    ref: RFC-0002/AC-3
+    seam: other
+    anchors: [INV-finding-identity-01]
+    oracles:
+      - check: test:packages/language-tools/test/crypto.test.ts
+        substrate: L1
+  - id: CM-analysis-semantics-04
+    source: rfc-ac
+    ref: RFC-0002/AC-4
+    seam: other
+    anchors: [INV-unit-policy-schema-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-analysis-semantics-05
+    source: rfc-ac
+    ref: RFC-0002/AC-5
+    seam: other
+    anchors: [INV-analysis-cache-semantics-01]
+    oracles:
+      - check: test:packages/worker/test/segment-analysis.test.ts
+        substrate: L0
+  - id: CM-analysis-semantics-06
+    source: rfc-ac
+    ref: RFC-0002/AC-6
+    seam: other
+    anchors: [INV-unit-identity-01]
+    oracles:
+      - check: test:packages/worker/test/segment-analysis.test.ts
+        substrate: L0
+  - id: CM-analysis-semantics-07
+    source: rfc-ac
+    ref: RFC-0002/AC-7
+    seam: other
+    anchors: [INV-unit-evidence-01]
+    oracles:
+      - check: test:packages/worker/test/evaluation-engine.test.ts
+        substrate: L0
+  - id: CM-analysis-semantics-08
+    source: rfc-ac
+    ref: RFC-0002/AC-8
+    seam: other
+    anchors: [INV-unit-policy-schema-01]
+    oracles:
+      - check: test:packages/language-tools/test/schemas.test.ts
+        substrate: L1
+  - id: CM-analysis-semantics-09
+    source: rfc-ac
+    ref: RFC-0002/AC-9
+    seam: other
+    anchors: [INV-capability-attribution-01]
+    oracles:
+      - check: test:packages/worker/test/capabilities.test.ts
+        substrate: L1
+support:
+  - vitest.config.ts
+  - packages/worker/vite.config.ts
 exemptions: []
