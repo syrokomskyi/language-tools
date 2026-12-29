@@ -48,7 +48,7 @@ verificationTier: standard
 acceptance:
   - probe: test
     criterion: AC-1
-    file: "packages/language-tools/src/analysis-profile-matrix.test.ts"
+    file: "packages/language-tools/test/analysis-profile-matrix.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -64,7 +64,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-2
-    file: "packages/worker/src/lib/languagetool.test.ts"
+    file: "packages/worker/test/languagetool.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -75,7 +75,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-3
-    file: "packages/language-tools/src/crypto.test.ts"
+    file: "packages/language-tools/test/crypto.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -86,7 +86,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-4
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -97,7 +97,7 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-5
-    file: "packages/worker/src/lib/segment-analysis.test.ts"
+    file: "packages/worker/test/segment-analysis.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -108,19 +108,19 @@ acceptance:
     expectationSource: requirement
   - probe: test
     criterion: AC-6
-    file: "packages/worker/src/lib/segment-analysis.test.ts"
+    file: "packages/worker/test/segment-analysis.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-7
-    file: "packages/worker/src/lib/evaluation-engine.test.ts"
+    file: "packages/worker/test/evaluation-engine.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
   - probe: test
     criterion: AC-8
-    file: "packages/language-tools/src/schemas.test.ts"
+    file: "packages/language-tools/test/schemas.test.ts"
     expect:
       exitCode: 0
     expectationSource: independent
@@ -163,7 +163,7 @@ The `coverage` entries remain language-level operational coverage policy; exact-
 
 Raw backend-result cache identity is limited to inputs that can change backend output: tenant scope, exact text digest, language, `analysisProfile`, `matrixRevision`, backend capability, normalization revision, and bounded policy-independent request parameters. `unitId`, `documentId`, and locators do not belong in raw-result cache identity because they do not change backend output for identical text. Editorial policy is applied after raw findings are resolved and never mutates the shared raw cache entry; exact-unit scoping therefore cannot contaminate another unit that happens to have the same text.
 
-Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob, and matching is exact string equality only. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
+Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. For `disabledRules`, a scope-level `ruleId`, when present, must equal the entry-level `ruleId`; contradictory entries are malformed. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob, and matching is exact string equality only. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
 
 Inventory-only non-linguistic and verbatim units never reach rule-matrix evaluation. Evaluation evidence reconciles their aggregate exclusion accounting from RFC-0001 so that omission is distinguishable from coverage loss.
 
@@ -305,14 +305,14 @@ Matrix/profile invalidation covers raw segment-analysis cache entries, chunk-pac
 
 ## Acceptance criteria
 
-- [ ] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/src/analysis-profile-matrix.test.ts)
-- [ ] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/src/lib/languagetool.test.ts)
-- [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/src/crypto.test.ts)
-- [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` targeting (evidence: test:packages/language-tools/src/schemas.test.ts)
-- [ ] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
-- [ ] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
-- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL expose the active matrix revision while reconciling evaluated-unit counts with plaintext-free exclusion accounting (evidence: test:packages/worker/src/lib/evaluation-engine.test.ts)
-- [ ] AC-8: WHEN editorial policy uses retired `segmentKind` scope semantics, THEN THE schema SHALL reject the policy (evidence: test:packages/language-tools/src/schemas.test.ts)
+- [ ] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/test/analysis-profile-matrix.test.ts)
+- [ ] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/test/languagetool.test.ts)
+- [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/test/crypto.test.ts)
+- [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` targeting (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [ ] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [ ] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL expose the active matrix revision while reconciling evaluated-unit counts with plaintext-free exclusion accounting (evidence: test:packages/worker/test/evaluation-engine.test.ts)
+- [ ] AC-8: WHEN editorial policy uses retired `segmentKind` scope semantics, THEN THE schema SHALL reject the policy (evidence: test:packages/language-tools/test/schemas.test.ts)
 
 ## Implementation notes for agents
 
