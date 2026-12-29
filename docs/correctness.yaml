@@ -55,10 +55,6 @@ entries:
     oracles:
       - check: test:packages/worker/test/segment-analysis.test.ts
         substrate: L0
-      - check: test:packages/language-tools/test/crypto.test.ts
-        substrate: L0
-      - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L0
   - id: CM-semantic-input-07
     source: rfc-ac
     ref: RFC-0001/AC-7
@@ -129,7 +125,7 @@ entries:
     seam: other
     anchors: [INV-unit-policy-schema-01]
     oracles:
-      - check: test:packages/language-tools/test/schemas.test.ts
+      - check: test:packages/worker/test/evaluation-engine.test.ts
         substrate: L0
   - id: CM-analysis-semantics-05
     source: rfc-ac

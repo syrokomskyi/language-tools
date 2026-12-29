@@ -322,7 +322,7 @@ export const editorialPolicyScopeSchema = z.strictObject({
   unitId: opaqueIdSchema.optional(),
 });
 
-// @ai-invariant[INV-unit-policy-schema-01]: Editorial-policy scopes are exact conjunctive semantic-unit fields; retired positional scopes and wildcard syntax have no meaning. (checked-by: test:packages/language-tools/test/schemas.test.ts)
+// @ai-invariant[INV-unit-policy-schema-01]: Editorial-policy scopes are exact conjunctive semantic-unit fields; retired positional scopes and wildcard syntax have no meaning. (checked-by: test:packages/language-tools/test/schemas.test.ts, test:packages/worker/test/evaluation-engine.test.ts)
 export const editorialPolicySchema = z.strictObject({
   schema: z.literal("language-tools/editorial-policy@2"),
   allowTerms: z
