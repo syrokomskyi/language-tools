@@ -1,0 +1,106 @@
+schema: forge/oracle-review@1
+reviewedAt: "2026-12-29T18:24:54Z"
+isolation: subagent
+candidate: 08175d6703d47d3e6729c4fa3923fe2bfb5b8c27
+export: /tmp/rfc-verify-manifest-Gdw8QA
+verdict: pass
+oracles:
+  - check: test:packages/language-tools/test/schemas.test.ts
+    sha256: 4b1fbb86bd782587f84b89aadda53a133f670ac470cce9b5d2e44fb1978d5198
+    verdict: pass
+    entries:
+      - CM-semantic-input-01
+      - CM-semantic-input-02
+      - CM-semantic-input-03
+      - CM-semantic-input-04
+      - CM-semantic-input-05
+      - CM-semantic-input-08
+      - CM-semantic-input-09
+      - CM-semantic-input-11
+      - CM-analysis-semantics-08
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle lines 2-9 import the production schemas and production excluded-unit/crypto/input-bundle helpers, not a test-local replacement. The corresponding attested production handles are schemas.ts:51-63 (strict semantic unit input), schemas.ts:126-138 (check-request@2), schemas.ts:296-314 and 394-433 (document/bundle validation), schemas.ts:316-327 (strict editorial-policy scope), and schemas.ts:580-604 (evidence provenance/identity schema); the worktree copies of these files are byte-identical to the export."
+      - "CM-semantic-input-01: the valid fixture carries schema language-tools/check-request@2 at oracle line 18 and is parsed at lines 33-40; lines 41-60 mutate the schema literal to @1 and to absent and require rejection. Production enforces the literal at schemas.ts:126-135."
+      - "CM-semantic-input-02: absent, empty, whitespace/control-bearing, and overlong unitId mutations at lines 43-45 are rejected through lines 58-60; line 61-63 uses two units with the same unitId but different text/profile/language, so the duplicate-identity trigger is real; lines 97-100 repeat the duplicate check inside an asynchronous document. Production document-local uniqueness is schemas.ts:100-124."
+      - "CM-semantic-input-03: both closed profiles are positive controls at lines 33-37; missing analysisProfile and retired/unknown values proofread and verbatim at lines 46-47 are negative controls. The production enum and required field are schemas.ts:40 and 57."
+      - "CM-semantic-input-04: excluded-only inventory is accepted only when accounting is present at lines 78-82; count/class/digest-shape/plaintext mutations at lines 109-118 exercise the malformed-accounting and plaintext-bearing branches; lines 119-133 independently recompute canonical UTF-8 text and metadata digests, verify order independence, scan the accounting for plaintext, and require duplicate/empty inputs to throw. Production accounting consistency is schemas.ts:65-98 and the production helper is excluded-units.ts:113-140."
+      - "CM-semantic-input-05: the negative matrix covers no effective language, unknown top-level/unit fields, retired profile vocabulary, and interactive excludedUnits at lines 41-60, plus strict bundle/document/editorial/baseline mutations at lines 88-96 and duplicate identities at lines 97-100. These inputs are complete otherwise-valid fixtures mutated at the named path, so the rejection assertions are non-vacuous."
+      - "CM-semantic-input-08: lines 67-69 submit the full retired check-request@1 shape with profile and segments/segmentId and require the complete input to fail."
+      - "CM-semantic-input-09: unitRegistryRevision absent, empty, whitespace-bearing, and 257-character mutations at lines 52-54 are rejected, while line 65 accepts the contractual 256-character upper bound. Production requires the field at schemas.ts:131 and 299 and bounds it through schemas.ts:38."
+      - "CM-semantic-input-11: lines 73-77 parse a non-vacuous input-bundle@2 containing an evaluation-baseline@2; lines 88-96 mutate the bundle schema, baseline schema, baseline presence, document list, and strict-object fields; lines 103-108 reject positional/arbitrary/@1 fingerprints and accept finding@2 baseline identity. Production literals and required baseline are schemas.ts:394-405."
+      - "CM-analysis-semantics-08: lines 147-152 put segmentKind, documentGlob, malformed unitId/unitKind, and retired analysisProfile values inside both allowTerms and disabledRules scopes and require rejection; lines 153-156 also reject contradictory rule scope and editorial-policy@1. Production scope strictness is schemas.ts:316-327."
+
+  - check: test:packages/worker/test/segment-analysis.test.ts
+    sha256: 43a4f7846e0580760335de2211fe7b2795060ac654a4788361fc4550546863af
+    verdict: pass
+    entries:
+      - CM-semantic-input-06
+      - CM-semantic-input-07
+      - CM-analysis-semantics-05
+      - CM-analysis-semantics-06
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle lines 2-7 redirect the package import to the real candidate source and import production analyzeUnitBatch and analyzeEvaluationBundle. The attested production seams are segment-analysis.ts:194-251 and 518-556 (analysis and cache-key construction), segment-analysis.ts:460-485 (semantic-unit finding rebinding), evaluation-engine.ts:295-421 (evidence construction), and evaluation-engine.ts:616-674 (editorial-policy matching). The backend/RPC and object-store doubles are L0 substrates, while the code under assertion is production code."
+      - "CM-semantic-input-06: the base unit carries locator label main/card/1 at line 34. Lines 50-52 inspect the actually persisted cache artifact and require exact backend-semantic keyInputs including analysisProfile/matrixRevision/disabledRules while explicitly forbidding unitId, documentId, unitKind, locator, position, policyDigest, contractVersion, and unitRegistryRevision. Lines 53-63 move the locator to footer/card/99 and vary unitId/documentId/unitKind, then require cache hits, artifact identity, equal raw findings, and distinct rebound fingerprints. Lines 120-134 keep exact-unit policy outcomes stable across locator and registry movement, so the editorial-policy part of the invariant is behaviorally exercised."
+      - "CM-semantic-input-07 remediation is honest: line 122 builds real input-bundle@2 values whose evaluated units carry locator metadata; line 123 sends them through production analyzeEvaluationBundle rather than a schema-only or mocked evidence double. The scoped run uses locator main/1 and line 125 requires the remaining evidence finding to be identified as unitId action.cancel; line 127 repeats the evaluation with locator aside/98 and line 128 requires the emitted findings to be byte-equal across that locator move; lines 129-130 verify the unsuppressed evidence exposes action.buy and action.cancel by unitId. Lines 132-133 confirm that the locator move did not create new backend work and that both units hit the shared raw cache. Because the locator values are present and changed, the positional-identity mutation trigger is non-vacuous."
+      - "CM-analysis-semantics-05: line 51 requires the persisted unit cache descriptor to contain CAPABILITY_REVISION, analysisProfile fragment, ANALYSIS_PROFILE_MATRIX_REVISION, the matrix-derived disabledRules serialization, normalization revision, and text digest; line 73 requires the chunk-pack key to carry the same active matrix revision; lines 95-107 mutate the stored matrixRevision or capabilityRevision to retired-generation and require invalidation plus a backend miss. Production writes those inputs at segment-analysis.ts:533-547 and 694-702."
+      - "CM-analysis-semantics-06: lines 53-63 use identical text/language/profile/backend/matrix semantics while changing locator, unitId, documentId, and unitKind; both units reuse the first artifact and their raw findings are equal after removing only the semantic fingerprint. The negative controls at lines 82-94 change text, language, profile, or tenant and require a miss/different artifact, proving that the equality assertion is not an always-hit artifact. Production cache inputs exclude producer identity at segment-analysis.ts:533-547."
+
+  - check: test:packages/worker/test/evaluation-engine.test.ts
+    sha256: 707d5b8a62cd2a6ba8c0b3cb40f002ce3944f37863c8f25f1113df632b69e8f6
+    verdict: pass
+    entries:
+      - CM-semantic-input-10
+      - CM-analysis-semantics-04
+      - CM-analysis-semantics-07
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle lines 3-8 import production schemas/helpers and production analyzeEvaluationBundle/parseEvaluationCreateRequest/parseCheckRequest; line 25 invokes analyzeEvaluationBundle directly. The attested production seams are evaluation-engine.ts:181-293 (unit-scoped analysis and editorial suppression), evaluation-engine.ts:295-421 (evidence construction), evaluation-engine.ts:459-503 (control accounting/provenance), and evaluation-engine.ts:616-674 (exact scope matching). Only the backend RPC is an L0 double."
+      - "CM-semantic-input-10: lines 29-49 evaluate a two-document bundle with registry:December on the evaluated document and archive:9 on an excluded-only archive document; line 37 validates the emitted evidence with the production evidence schema and line 45 requires both exact documentId/unitRegistryRevision pairs. Line 53 removes unitRegistryRevisions and requires the schema to reject it. Production copies document provenance into control at evaluation-engine.ts:495-500 and into evidence at lines 360-362."
+      - "CM-analysis-semantics-04: lines 74-89 build real policies whose scope contains documentId catalog[*]?, unitId action[*]?, language, rule, kind, and profile; each single-field mismatch is a separate negative control and changes the expected suppression count. Lines 91-98 use catalog* plus other glob-shaped document ids first against non-identical catalogabc (must not suppress) and then as the exact documentId (must suppress). This exercises literal equality rather than wildcard syntax in production scopeMatches at evaluation-engine.ts:642-674. The policy-bearing bundles are parsed through inputBundleSchema in the conjunctive cases at line 86, so the schema admission path is also real."
+      - "CM-analysis-semantics-07: lines 31-41 put plaintext-bearing excluded inventory through the production digest helper, then require exact evaluated/excluded counts and equality with production aggregate plaintext-free accounting; lines 46-47 require active matrix provenance and a capability composition digest; lines 50-52 scan serialized evidence for the excluded plaintext and positional tokens; lines 56-70 verify an excluded-only document produces zero evaluated units, no findings/backend calls, schema-valid evidence, and a pass verdict. Production evidence construction is evaluation-engine.ts:349-402."
+
+  - check: test:packages/language-tools/test/analysis-profile-matrix.test.ts
+    sha256: f8b1e8be874722b31023810a5b181251aabd9dd262a31cf36517e52ececb2e7e
+    verdict: pass
+    entries:
+      - CM-analysis-semantics-01
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle line 11 imports the production analysis-profile-matrix module. Lines 17-22 assert the exact schema and revision literals, validate the exported artifact with its production schema, recompute the real inventory digest with production canonicalization, and invoke production validateAnalysisProfileMatrix. Production artifact and validation logic are analysis-profile-matrix.ts:63-96 and 112-166."
+      - "Lines 23-39 independently check sortedness, duplicate freedom, non-empty exact entries, suppress-only treatment, non-empty reasons, and membership of every suppressed rule in the real audited inventory for de/uk/ru; they also compare production analysisProfileDisabledRules output with expectations derived directly from matrix entries and require prose to produce no suppressions. Lines 41-56 mutate profile, language, rule id, revision, treatment, unknown fields, backend version, audit time, and digest, so the negative schema assertions are non-vacuous."
+      - "Lines 57-80 are fault-injection startup probes: the real inventory is first read, then a deliberately altered inventory module is substituted before module import. This does mock the external inventory input, but not the attested matrix validator; the positive assertions use the unmocked production inventory, and the faulted imports exercise the production fail-closed startup path."
+
+  - check: test:packages/worker/test/languagetool.test.ts
+    sha256: 26ed709d70aa3737f8b4637fed6525ca63174f455e0cad79b4b2460d12dfaccd
+    verdict: pass
+    entries:
+      - CM-analysis-semantics-02
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle lines 2-7 use the real shared source and production languageToolRequestBody/backendLanguageCode/normalizeLanguageToolResponse plus production analyzeUnitBatch. The attested production handle is languagetool.ts:61-74; matrix treatment reaches it through segment-analysis.ts:435-457 and 903-918. Only the terminal backend RPC object is an L0 recording double."
+      - "Lines 12-31 run fragment and prose units for de, uk, and ru through production analyzeUnitBatch while capturing the actual serialized RPC bodies. The expected suppressed rules are derived directly from ANALYSIS_PROFILE_MATRIX entries at lines 23-24, not by re-calling the lookup under test. Lines 27-29 require the fragment body to contain exactly text, language, and the comma-joined exact disabledRules, and the prose body to contain only unchanged text and language. The text at line 13 includes leading/trailing whitespace, Unicode, an emoji, ampersand, plus, and CRLF, so the no-alteration assertion is non-vacuous."
+      - "Lines 32-37 independently verify UTF-16 span preservation and production fingerprint binding with effective language and the active matrix revision, corroborating that the backend normalization path remains the real production seam."
+
+  - check: test:packages/language-tools/test/crypto.test.ts
+    sha256: 7c92d415ae78417718d9351843b5b0ff0851d9c600e5d0697cc8072df57cfebe
+    verdict: pass
+    entries:
+      - CM-analysis-semantics-03
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle line 2 imports production computeFindingFingerprint and sha256Hex; the attested implementation is crypto.ts:25-52. Lines 12-16 hard-code the expected language-tools/finding@2 field order and compare the production fingerprint with an independently written canonical string rather than merely comparing the function to itself."
+      - "Lines 17-24 mutate tenantScope, documentId, unitId, effectiveLang, analysisProfile, matrixRevision, both offsets, ruleId, and matchedTextHash one at a time and require a different fingerprint; every mutation is applied to an otherwise-valid identity object, so these negative assertions are non-vacuous."
+      - "Lines 25-28 add locator, unitKind, unitRegistryRevision, position, policyDigest, message, and replacements to the runtime input and require identity unchanged, directly exercising the exclusion of diagnostic/editorial metadata. Lines 29-32 verify distinct exact matched-text digests for composed/decomposed Unicode and a trailing space."
+
+  - check: test:packages/worker/test/capabilities.test.ts
+    sha256: c145fe25acea9d587e0aa2f005302b6de40be04b4d71dff185f2474e904fedae
+    verdict: pass
+    entries:
+      - CM-analysis-semantics-09
+    attestedHandleIsUnderTest: true
+    notes:
+      - "Oracle line 3 imports production capabilitiesDocument; lines 4-7 import the production public schema/composition helpers and matrix revision. The attested production seam is capabilities.ts:20-67, with matrix provenance supplied by capability.ts:489-491."
+      - "Lines 15-28 require the emitted document to use language-tools/capabilities@2, validate against production capabilitiesResponseSchema, expose language-tools/capability-composition@2, name ANALYSIS_PROFILE_MATRIX_REVISION at analysis.analysisProfileMatrix.revision, recompute the composition digest, resolve the composition by the emitted capabilityRevision, and reject both a capabilities@1 schema mutation and missing composition/matrix input. Those negatives mutate otherwise-valid production output."
+      - "Lines 30-38 clone the production composition, rotate only the matrix revision, and require changed composition digest, capability revision, and finding fingerprint. This directly exercises the mutation-triggering semantic axis without mocking capabilitiesDocument itself."
