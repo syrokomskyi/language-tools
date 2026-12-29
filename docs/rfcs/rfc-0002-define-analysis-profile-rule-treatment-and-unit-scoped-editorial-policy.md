@@ -9,6 +9,7 @@ owners:
 reviewers: []
 createdAt: 2026-12-28
 updatedAt: 2026-12-28
+enhancedAt: 2026-12-28
 implementedAt:
 closedAt:
 supersedes: []
@@ -55,6 +56,11 @@ acceptance:
     criterion: AC-1
     path: "packages/language-tools/src/analysis-profile-matrix.ts"
     pattern: "language-tools/analysis-profile-matrix@1"
+    expectationSource: requirement
+  - probe: file-contains
+    criterion: AC-1
+    path: "packages/language-tools/src/analysis-profile-matrix.ts"
+    pattern: "analysis-profile-matrix-1"
     expectationSource: requirement
   - probe: test
     criterion: AC-2
@@ -147,13 +153,15 @@ The initial closed profile vocabulary remains `prose` and `fragment` from RFC-00
 - `prose` means the unit is a complete sentence or complete sentence sequence; default proofreading rules apply unless editorial policy disables them.
 - `fragment` means the unit is an intentional standalone label, title, heading, control string, or other non-passage unit; matrix-audited rules that depend on sentence completion or cross-sentence passage context are suppressed, while spelling and local grammar rules remain active.
 
-The matrix is seeded only after implementation audits exact LanguageTool 6.8 rule identifiers per supported language. Matrix entries use exact rule ids and exact language codes, not wildcards, producer kinds, regexes, or freeform categories; language-independent suppressions are duplicated deliberately for each supported language in v1. Absence of an entry means the backend default treatment. An entry with treatment `suppress` is translated into the backend request's `disabledRules` parameter for that unit evaluation. The matrix does not concatenate units, add punctuation, infer missing context, or alter the submitted text.
+The canonical matrix is an immutable typed artifact exported by `@warpgogol/language-tools`; the worker consumes that package artifact and never maintains a local mirror. Entries are deterministically sorted by `(profile, lang, ruleId)` and contain no duplicates. The first scalar revision is `analysis-profile-matrix-1`; revision strings use lowercase typed revision syntax and are never mutated in place. Any entry, treatment, reason, ordering rule, or interpretation change requires a new scalar revision. The matrix revision becomes an explicit input to capability composition, so a semantic matrix change also rotates the composed capability revision according to the existing capability-composition doctrine.
+
+The matrix is seeded only after implementation audits exact LanguageTool 6.8 rule identifiers per supported language. Startup or deployment validation mechanically compares every matrix rule id with the pinned backend rule inventory for that language; unknown, renamed, or removed rule ids fail closed instead of silently becoming no-op suppressions. Matrix entries use exact rule ids and exact language codes, not wildcards, producer kinds, regexes, or freeform categories; language-independent suppressions are duplicated deliberately for each supported language in v1. Absence of an entry means the backend default treatment. An entry with treatment `suppress` is translated into the backend request's `disabledRules` parameter for that unit evaluation as a sorted unique exact-rule list. The matrix does not concatenate units, add punctuation, infer missing context, or alter the submitted text.
 
 `matrixRevision` is evaluator semantics. It participates in capability reporting, cache-key inputs, finding fingerprint canonicalization, evaluation evidence, and policy-review provenance. A matrix change is a semantic evaluator change, not a transparent operational deploy.
 
 Raw backend-result cache identity is limited to inputs that can change backend output: tenant scope, exact text digest, language, `analysisProfile`, `matrixRevision`, backend capability, normalization revision, and bounded policy-independent request parameters. `unitId`, `documentId`, and locators do not belong in raw-result cache identity because they do not change backend output for identical text. Editorial policy is applied after raw findings are resolved and never mutates the shared raw cache entry; exact-unit scoping therefore cannot contaminate another unit that happens to have the same text.
 
-Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
+Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob, and matching is exact string equality only. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
 
 Inventory-only non-linguistic and verbatim units never reach rule-matrix evaluation. Evaluation evidence reconciles their aggregate exclusion accounting from RFC-0001 so that omission is distinguishable from coverage loss.
 
@@ -199,7 +207,7 @@ interface EditorialPolicyScopeV2 {
 }
 ```
 
-Finding fingerprint canonicalization becomes `language-tools/finding@2` and includes tenant scope, document id, `unitId`, offsets, rule id, matched-text digest, `analysisProfile`, and `matrixRevision`.
+Finding fingerprint canonicalization becomes `language-tools/finding@2` and includes tenant scope, document id, `unitId`, effective language, offsets, rule id, matched-text digest, `analysisProfile`, and `matrixRevision`. Effective language is mandatory because enhancement Q4 makes `unitId` a locale-independent logical slot identity; the service must not rely on producer document naming to distinguish the same slot evaluated in different languages.
 
 ### File system responsibilities
 
@@ -224,7 +232,7 @@ The implementation fails closed when:
 - the matrix revision is absent from cache/evidence canonicalization;
 - a unit has no matrix-resolvable profile because input validation was bypassed;
 - editorial policy uses retired `segmentKind` or a malformed `unitId` scope;
-- exact-unit policy matching would require locator or DOM-path interpretation.
+- editorial policy combines exact `unitId` with contradictory malformed scope fields, or a policy scope would need any interpretation beyond exact opaque-string equality.
 
 A matrix audit failure blocks startup or deployment validation rather than falling back to unversioned behavior.
 
@@ -233,6 +241,8 @@ A matrix audit failure blocks startup or deployment validation rather than falli
 The first matrix revision is introduced together with the `@2` input contract and dp7 pilot. Initial `prose` treatment is the audited backend default. Initial `fragment` suppressions are limited to exact rules proven during implementation to depend on sentence completion or passage context; no broad category suppression is allowed merely to reduce findings.
 
 No `@1` policy, cache, baseline, or editorial decision is migrated automatically. The dp7 editorial queue is rebuilt from fresh evaluation evidence. Matrix changes after the first accepted revision require a new matrix revision and evidence invalidation analysis.
+
+Matrix/profile invalidation covers raw segment-analysis cache entries, chunk-pack entries that depend on them, finding fingerprints, evaluation baselines, editorial-policy scopes that mention retired fields, evaluation results/evidence, migration exception ledgers, triage ledgers, operator review worksheets and drafts, and measurement summaries produced under the prior evaluator semantics. Physical cleanup remains a separately approved lifecycle action; logical invalidation is immediate. Reverting a matrix before adoption is cheap because no dependent evidence exists. Reverting it after baselines or operator decisions accumulate means creating another forward matrix revision and invalidating the affected `@2` evidence; there is no silent rollback to the prior semantic generation.
 
 ## Alternatives considered
 
@@ -264,12 +274,13 @@ No `@1` policy, cache, baseline, or editorial decision is migrated automatically
 | FI-3 | `language-tools/finding@2` is the clean-break fingerprint canonicalization id | D-0010 stable-identity and clean-slate decisions | AC-3 |
 | FI-4 | `unitId` is the exact stable-unit editorial-policy scope key | D-0010 exact-unit targeting decision | AC-4 |
 | FI-5 | `matrixRevision` is mandatory evaluator-semantics provenance | D-0010 versioned rule-treatment matrix decision | AC-5 |
+| FI-6 | `analysis-profile-matrix-1` is the first immutable matrix revision literal | enhancement inference from existing typed-revision doctrine | AC-1 |
 
 ## Acceptance criteria
 
 - [ ] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/src/analysis-profile-matrix.test.ts)
 - [ ] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/src/lib/languagetool.test.ts)
-- [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, analysis profile, matrix revision (evidence: test:packages/language-tools/src/crypto.test.ts)
+- [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/src/crypto.test.ts)
 - [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` targeting (evidence: test:packages/language-tools/src/schemas.test.ts)
 - [ ] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
 - [ ] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
@@ -284,7 +295,8 @@ Implementation order after acceptance:
 2. thread `analysisProfile` and `matrixRevision` through backend request construction, cache descriptors, fingerprints, workflow state, and evidence;
 3. migrate editorial-policy schemas to `@2` without aliases;
 4. rebuild dp7 input and editorial queues from fresh producer extraction;
-5. invalidate pre-matrix cache, baseline, editorial-decision, and measurement artifacts as acceptance evidence.
+5. invalidate pre-matrix cache, baseline, editorial-decision, and measurement artifacts as acceptance evidence;
+6. update capability documentation, package documentation, runbooks, and agent-facing examples with the matrix revision, exact-unit scope, and locale-independent unitId semantics.
 
 ## Open questions
 
