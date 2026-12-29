@@ -159,6 +159,8 @@ The matrix is seeded only after implementation audits exact LanguageTool 6.8 rul
 
 `matrixRevision` is evaluator semantics. It participates in capability reporting, cache-key inputs, finding fingerprint canonicalization, evaluation evidence, and policy-review provenance. A matrix change is a semantic evaluator change, not a transparent operational deploy.
 
+The `coverage` entries remain language-level operational coverage policy; exact-unit targeting applies to `allowTerms` and `disabledRules` scopes, not as a hidden coverage override. `allow-uncovered` retains its expiry-and-reason discipline from `@1`. An empty pilot policy is exactly `allowTerms: []`, `disabledRules: []`, and `coverage: []` under the `@2` schema.
+
 Raw backend-result cache identity is limited to inputs that can change backend output: tenant scope, exact text digest, language, `analysisProfile`, `matrixRevision`, backend capability, normalization revision, and bounded policy-independent request parameters. `unitId`, `documentId`, and locators do not belong in raw-result cache identity because they do not change backend output for identical text. Editorial policy is applied after raw findings are resolved and never mutates the shared raw cache entry; exact-unit scoping therefore cannot contaminate another unit that happens to have the same text.
 
 Editorial policy becomes `language-tools/editorial-policy@2`. A policy scope may contain `lang`, `ruleId`, `unitKind`, `analysisProfile`, `documentGlob`, and exact `unitId`. All present scope fields are conjunctive. `unitId` is exact opaque unit identity, not a glob, and matching is exact string equality only. The retired `segmentKind` field is replaced by `unitKind` with no compatibility alias. Producer-owned unit identifiers are required to be non-secret because they can persist in policy, evidence, logs, and operational diagnostics. Language Tools cannot prove whether an opaque producer id is positional; stable non-positional assignment is enforced by the producer contract, while the service enforceably rejects retired scope fields and never interprets `unitId` as a locator.
@@ -204,6 +206,26 @@ interface EditorialPolicyScopeV2 {
   analysisProfile?: AnalysisProfile;
   documentGlob?: string;
   unitId?: string;
+}
+
+interface EditorialPolicyV2 {
+  schema: "language-tools/editorial-policy@2";
+  allowTerms: Array<{
+    term: string;
+    reason: string;
+    scope?: EditorialPolicyScopeV2;
+  }>;
+  disabledRules: Array<{
+    ruleId: string;
+    reason: string;
+    scope?: EditorialPolicyScopeV2;
+  }>;
+  coverage: Array<{
+    lang: string;
+    rule: "require-verified" | "allow-spell-only" | "allow-uncovered";
+    expiresAt?: string;
+    reason?: string;
+  }>;
 }
 ```
 
