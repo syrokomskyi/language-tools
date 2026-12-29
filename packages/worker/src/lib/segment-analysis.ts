@@ -1,12 +1,14 @@
 import {
+  ANALYSIS_PROFILE_MATRIX_REVISION,
   BACKEND_ADMISSION_LIMITS,
   CAPABILITY_REVISION,
-  CONTRACT_VERSION,
   LANGUAGETOOL_SERVER_VERSION,
   NORMALIZATION_SEMANTICS_REVISION,
   PRODUCTION_CONTROL_LIMITS,
   PRODUCTION_CONTROL_POLICY_REVISION,
   SYNC_CHECK_LIMITS,
+  analysisProfileDisabledRules,
+  validateAnalysisProfileMatrix,
   type CheckRequest,
   type Finding,
 } from "@warpgogol/language-tools";
@@ -37,26 +39,26 @@ const BACKEND_RPC_TIMEOUT_MS = 150_000;
 const BACKEND_SATURATION_RETRY_ATTEMPTS = 12;
 const BACKEND_SATURATION_INITIAL_DELAY_MS = 100;
 const BACKEND_SATURATION_MAX_DELAY_MS = 1_000;
-const CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
-const CACHE_KEY_SCHEMA = "language-tools/segment-cache-key@1";
-const CACHE_PAYLOAD_SCHEMA = "language-tools/segment-analysis-cache-findings@1";
-const CACHE_AAD_SCHEMA = "language-tools/segment-analysis-cache-aad@1";
-const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@1";
-const CHUNK_CACHE_KEY_SCHEMA = "language-tools/chunk-cache-key@1";
-const CHUNK_CACHE_PAYLOAD_SCHEMA = "language-tools/chunk-analysis-cache-findings@1";
-const CHUNK_CACHE_AAD_SCHEMA = "language-tools/chunk-analysis-cache-aad@1";
-const CHUNK_CACHE_CONTENT_FORM = "evaluation-input-chunk-canonical-json-1";
+const CACHE_ARTIFACT_SCHEMA = "language-tools/unit-analysis-cache@1";
+const CACHE_KEY_SCHEMA = "language-tools/unit-cache-key@1";
+const CACHE_PAYLOAD_SCHEMA = "language-tools/unit-analysis-cache-findings@1";
+const CACHE_AAD_SCHEMA = "language-tools/unit-analysis-cache-aad@1";
+const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@2";
+const CHUNK_CACHE_KEY_SCHEMA = "language-tools/chunk-cache-key@2";
+const CHUNK_CACHE_PAYLOAD_SCHEMA = "language-tools/chunk-analysis-cache-findings@2";
+const CHUNK_CACHE_AAD_SCHEMA = "language-tools/chunk-analysis-cache-aad@2";
+const CHUNK_CACHE_CONTENT_FORM = "semantic-unit-cache-key-list-1";
 const CACHE_ENCRYPTION_KEY_INFO = "language-tools/cache-encryption-key@1";
 
-export type SegmentAnalysisInput = {
+export type UnitAnalysisInput = {
   documentId: string;
-  segment: CheckRequest["segments"][number];
+  unit: CheckRequest["units"][number];
   effectiveLang: string;
   backendCode: LanguageToolBackendCode;
 };
 
-export type SegmentAnalysisOutput = {
-  input: SegmentAnalysisInput;
+export type UnitAnalysisOutput = {
+  input: UnitAnalysisInput;
   findings: Finding[];
   cache: {
     status: "hit" | "miss" | "disabled";
@@ -71,7 +73,7 @@ export type SegmentAnalysisOutput = {
   };
 };
 
-type SegmentCacheDescriptor = {
+type UnitCacheDescriptor = {
   artifactId: string;
   cacheKeyDigest: string;
   keyInputs: {
@@ -79,11 +81,10 @@ type SegmentCacheDescriptor = {
     tenantDigest: string;
     lang: string;
     backendCode: LanguageToolBackendCode;
-    contractVersion: string;
     capabilityRevision: string;
-    profile: "proofread";
-    policyDigest: string;
-    segmentKind: string | null;
+    analysisProfile: "prose" | "fragment";
+    matrixRevision: typeof ANALYSIS_PROFILE_MATRIX_REVISION;
+    disabledRules: string;
     normalizedTextForm: typeof NORMALIZATION_SEMANTICS_REVISION;
     normalizedTextDigest: string;
   };
@@ -91,9 +92,8 @@ type SegmentCacheDescriptor = {
   tenantDigest: string;
 };
 
-export type SegmentCachePackInput = {
-  chunkSchema: string;
-  chunkDigest: string;
+export type UnitCachePackInput = {
+  enabled: true;
 };
 
 type ChunkCacheDescriptor = {
@@ -102,13 +102,10 @@ type ChunkCacheDescriptor = {
   keyInputs: {
     schema: typeof CHUNK_CACHE_KEY_SCHEMA;
     tenantDigest: string;
-    contractVersion: string;
     capabilityRevision: string;
-    profile: "proofread";
-    policyDigest: string;
+    matrixRevision: typeof ANALYSIS_PROFILE_MATRIX_REVISION;
     cacheArtifactSchema: typeof CHUNK_CACHE_ARTIFACT_SCHEMA;
     cachePayloadSchema: typeof CHUNK_CACHE_PAYLOAD_SCHEMA;
-    chunkSchema: string;
     chunkContentForm: typeof CHUNK_CACHE_CONTENT_FORM;
     chunkContentDigest: string;
   };
@@ -154,11 +151,10 @@ const cacheArtifactSchema = z.strictObject({
     tenantDigest: z.string().regex(/^[a-f0-9]{64}$/),
     lang: z.string().min(1),
     backendCode: z.enum(["uk-UA", "de-DE", "ru-RU"]),
-    contractVersion: z.string().min(1),
     capabilityRevision: z.string().min(1),
-    profile: z.literal("proofread"),
-    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    segmentKind: z.string().nullable(),
+    analysisProfile: z.enum(["prose", "fragment"]),
+    matrixRevision: z.literal(ANALYSIS_PROFILE_MATRIX_REVISION),
+    disabledRules: z.string().max(64 * 1024),
     normalizedTextForm: z.literal(NORMALIZATION_SEMANTICS_REVISION),
     normalizedTextDigest: z.string().regex(/^[a-f0-9]{64}$/),
   }),
@@ -180,13 +176,10 @@ const chunkCacheArtifactSchema = z.strictObject({
   keyInputs: z.strictObject({
     schema: z.literal(CHUNK_CACHE_KEY_SCHEMA),
     tenantDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    contractVersion: z.string().min(1),
     capabilityRevision: z.string().min(1),
-    profile: z.literal("proofread"),
-    policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    matrixRevision: z.literal(ANALYSIS_PROFILE_MATRIX_REVISION),
     cacheArtifactSchema: z.literal(CHUNK_CACHE_ARTIFACT_SCHEMA),
     cachePayloadSchema: z.literal(CHUNK_CACHE_PAYLOAD_SCHEMA),
-    chunkSchema: z.string().min(1).max(256),
     chunkContentForm: z.literal(CHUNK_CACHE_CONTENT_FORM),
     chunkContentDigest: z.string().regex(/^[a-f0-9]{64}$/),
   }),
@@ -197,25 +190,20 @@ const chunkCacheArtifactSchema = z.strictObject({
   }),
 });
 
-export async function analyzeSegmentBatch(options: {
-  items: SegmentAnalysisInput[];
+export async function analyzeUnitBatch(options: {
+  items: UnitAnalysisInput[];
   tenantScope: string;
   ctx: ExecutionContext;
   concurrency: number;
   cacheConcurrency?: number;
   backendSaturation?: "fail-fast" | "retry";
   env?: Env;
-  cachePolicyDigest?: string;
-  cachePack?: SegmentCachePackInput;
-}): Promise<SegmentAnalysisOutput[]> {
+  cachePack?: UnitCachePackInput;
+}): Promise<UnitAnalysisOutput[]> {
   const backendSaturation = options.backendSaturation ?? "fail-fast";
-  const outputs = new Array<SegmentAnalysisOutput | undefined>(options.items.length);
-  const cache = options.env
-    ? await createCacheContext({
-        env: options.env,
-        policyDigest: requiredCachePolicyDigest(options.cachePolicyDigest),
-      })
-    : undefined;
+  await validateAnalysisProfileMatrix();
+  const outputs = new Array<UnitAnalysisOutput | undefined>(options.items.length);
+  const cache = options.env ? await createCacheContext({ env: options.env }) : undefined;
 
   if (!cache) {
     await mapWithConcurrency(options.items, options.concurrency, async (item, index) => {
@@ -241,15 +229,14 @@ export async function analyzeSegmentBatch(options: {
 
   const descriptors = await Promise.all(
     options.items.map((item) =>
-      describeSegmentCacheKey({
+      describeUnitCacheKey({
         item,
         tenantScope: options.tenantScope,
         keyBytes: cache.keyBytes,
-        policyDigest: cache.policyDigest,
       }),
     ),
   );
-  const groups = new Map<string, { descriptor: SegmentCacheDescriptor; indexes: number[] }>();
+  const groups = new Map<string, { descriptor: UnitCacheDescriptor; indexes: number[] }>();
   descriptors.forEach((descriptor, index) => {
     const existing = groups.get(descriptor.cacheKeyDigest);
     if (existing) {
@@ -263,7 +250,7 @@ export async function analyzeSegmentBatch(options: {
     string,
     {
       canonicalFindings: CanonicalFinding[];
-      cache: SegmentAnalysisOutput["cache"];
+      cache: UnitAnalysisOutput["cache"];
       backendMs: number;
       totalMs: number;
     }
@@ -276,10 +263,10 @@ export async function analyzeSegmentBatch(options: {
     }
   >();
   const groupValues = [...groups.values()];
-  const segmentTextByDigest = new Map(
+  const unitTextByDigest = new Map(
     groupValues.map((group) => [
       group.descriptor.cacheKeyDigest,
-      options.items[group.indexes[0]].segment.text,
+      options.items[group.indexes[0]].unit.text,
     ]),
   );
   let chunkPackDescriptor: ChunkCacheDescriptor | undefined;
@@ -291,17 +278,16 @@ export async function analyzeSegmentBatch(options: {
     | undefined;
   if (options.cachePack && groupValues.length > 0) {
     chunkPackDescriptor = await describeChunkCacheKey({
-      input: options.cachePack,
+      unitCacheKeyDigests: groupValues.map((group) => group.descriptor.cacheKeyDigest),
       tenantScope: options.tenantScope,
       keyBytes: cache.keyBytes,
-      policyDigest: cache.policyDigest,
     });
     const started = performance.now();
     const packRead = await readValidChunkCacheArtifact({
       env: options.env as Env,
       descriptor: chunkPackDescriptor,
       encryptionKeyBytes: cache.encryptionKeyBytes,
-      segmentTextByDigest,
+      unitTextByDigest,
     });
     if (packRead.status === "hit") {
       for (const [cacheKeyDigest, findings] of packRead.entries) {
@@ -319,20 +305,20 @@ export async function analyzeSegmentBatch(options: {
       };
     }
   }
-  const segmentLookupGroups = groupValues.filter(
+  const unitLookupGroups = groupValues.filter(
     (group) => !resolutions.has(group.descriptor.cacheKeyDigest),
   );
   await mapWithConcurrency(
-    segmentLookupGroups,
+    unitLookupGroups,
     Math.max(1, options.cacheConcurrency ?? options.concurrency),
     async (group) => {
       const first = options.items[group.indexes[0]];
       const started = performance.now();
-      const cacheRead = await readValidCacheArtifact({
+      const cacheRead = await readValidUnitCacheArtifact({
         env: options.env as Env,
         descriptor: group.descriptor,
         encryptionKeyBytes: cache.encryptionKeyBytes,
-        segmentText: first.segment.text,
+        unitText: first.unit.text,
       });
       if (cacheRead.status === "hit") {
         resolutions.set(group.descriptor.cacheKeyDigest, {
@@ -357,7 +343,7 @@ export async function analyzeSegmentBatch(options: {
     const first = options.items[group.indexes[0]];
     const lookup = lookups.get(group.descriptor.cacheKeyDigest);
     if (!lookup) {
-      throw new Error("segment cache lookup is missing");
+      throw new Error("unit cache lookup is missing");
     }
     const invalidArtifact = lookup.status === "invalid";
     const lookupFailed = lookup.status === "error";
@@ -366,11 +352,11 @@ export async function analyzeSegmentBatch(options: {
       ctx: options.ctx,
       saturationBehavior: backendSaturation,
     });
-    const write = await writeCacheArtifact({
+    const write = await writeUnitCacheArtifact({
       env: options.env as Env,
       descriptor: group.descriptor,
       encryptionKeyBytes: cache.encryptionKeyBytes,
-      segmentText: first.segment.text,
+      unitText: first.unit.text,
       findings: direct.findings,
     });
     resolutions.set(group.descriptor.cacheKeyDigest, {
@@ -392,7 +378,7 @@ export async function analyzeSegmentBatch(options: {
     for (const group of groupValues) {
       const resolution = resolutions.get(group.descriptor.cacheKeyDigest);
       if (!resolution) {
-        throw new Error("segment cache resolution is missing for chunk cache pack");
+        throw new Error("unit cache resolution is missing for chunk cache pack");
       }
       entries.set(group.descriptor.cacheKeyDigest, resolution.canonicalFindings);
     }
@@ -401,7 +387,7 @@ export async function analyzeSegmentBatch(options: {
       descriptor: chunkPackDescriptor,
       encryptionKeyBytes: cache.encryptionKeyBytes,
       entries,
-      segmentTextByDigest,
+      unitTextByDigest,
     });
   }
 
@@ -410,7 +396,7 @@ export async function analyzeSegmentBatch(options: {
       const descriptor = descriptors[index];
       const resolution = resolutions.get(descriptor.cacheKeyDigest);
       if (!resolution) {
-        throw new Error("segment cache resolution is missing");
+        throw new Error("unit cache resolution is missing");
       }
       const group = groups.get(descriptor.cacheKeyDigest);
       const isDuplicateReuse = group ? group.indexes[0] !== index : false;
@@ -434,52 +420,47 @@ export async function analyzeSegmentBatch(options: {
   return outputs.map(assertOutput);
 }
 
-export async function analysisCachePolicyDigest(): Promise<string> {
-  return sha256Hex(
-    canonicalJson({
-      schema: "language-tools/cache-policy-context@1",
-      profile: "proofread",
-      editorialPolicy: null,
-    }),
-  );
-}
-
-export const syncCachePolicyDigest = analysisCachePolicyDigest;
-
 async function analyzeCanonicalBackend(options: {
-  item: SegmentAnalysisInput;
+  item: UnitAnalysisInput;
   ctx: ExecutionContext;
   saturationBehavior: "fail-fast" | "retry";
 }): Promise<{ findings: CanonicalFinding[]; backendMs: number }> {
   const backendStarted = performance.now();
+  const disabledRules = analysisProfileDisabledRules(
+    options.item.unit.analysisProfile,
+    options.item.effectiveLang,
+  );
   const payload = await callLanguageTool({
-    segment: options.item.segment,
+    unit: options.item.unit,
     backendCode: options.item.backendCode,
+    disabledRules,
     ctx: options.ctx,
     saturationBehavior: options.saturationBehavior,
   });
   const backendMs = performance.now() - backendStarted;
   const findings = await normalizeLanguageToolResponseCanonical({
     payload,
-    text: options.item.segment.text,
+    text: options.item.unit.text,
   });
   return { findings, backendMs };
 }
 
 async function bindOutput(options: {
-  input: SegmentAnalysisInput;
+  input: UnitAnalysisInput;
   canonicalFindings: CanonicalFinding[];
   tenantScope: string;
-  cache: SegmentAnalysisOutput["cache"];
-  timings: SegmentAnalysisOutput["timings"];
-}): Promise<SegmentAnalysisOutput> {
+  cache: UnitAnalysisOutput["cache"];
+  timings: UnitAnalysisOutput["timings"];
+}): Promise<UnitAnalysisOutput> {
   const findings = await Promise.all(
     options.canonicalFindings.map((finding) =>
       bindCanonicalFinding({
         finding,
         tenantScope: options.tenantScope,
         documentId: options.input.documentId,
-        segmentId: options.input.segment.segmentId,
+        unitId: options.input.unit.unitId,
+        effectiveLang: options.input.effectiveLang,
+        analysisProfile: options.input.unit.analysisProfile,
       }),
     ),
   );
@@ -491,10 +472,9 @@ async function bindOutput(options: {
   };
 }
 
-async function createCacheContext(options: { env: Env; policyDigest: string }): Promise<{
+async function createCacheContext(options: { env: Env }): Promise<{
   keyBytes: Uint8Array<ArrayBuffer>;
   encryptionKeyBytes: Uint8Array<ArrayBuffer>;
-  policyDigest: string;
 }> {
   const material = options.env.LANGUAGE_TOOLS_CACHE_KEY;
   if (!material) {
@@ -509,8 +489,7 @@ async function createCacheContext(options: { env: Env; policyDigest: string }): 
       keyBytes,
       salt: CACHE_ARTIFACT_SCHEMA,
       info: CACHE_ENCRYPTION_KEY_INFO,
-    }),
-    policyDigest: options.policyDigest,
+    })
   };
 }
 
@@ -524,37 +503,33 @@ function compareCodeUnitStrings(left: string, right: string): number {
   return 0;
 }
 
-function requiredCachePolicyDigest(value: string | undefined): string {
-  if (!value || !/^[a-f0-9]{64}$/.test(value)) {
-    throw new Error("a canonical sha256 policy digest is required for segment cache keys");
-  }
-  return value;
-}
-
-async function describeSegmentCacheKey(options: {
-  item: SegmentAnalysisInput;
+// @ai-invariant[INV-analysis-cache-semantics-01]: Unit and pack cache identity are pure functions of sorted backend-output semantics — tenant isolation, exact text/language/backend pin, profile, matrix revision, and exact disabled-rule serialization — never unit/document/kind/locator/editorial or producer-registry identity. (checked-by: test:packages/worker/test/segment-analysis.test.ts)
+// @ai-invariant[INV-unit-identity-01]: Raw analysis cache identity is exact text/language/profile/matrix/backend semantics plus tenant isolation only; unitId, documentId, unitKind, locators, positions, contract versions, and editorial policy never alter or contaminate cached raw findings. (checked-by: test:packages/worker/test/segment-analysis.test.ts)
+async function describeUnitCacheKey(options: {
+  item: UnitAnalysisInput;
   tenantScope: string;
   keyBytes: Uint8Array<ArrayBuffer>;
-  policyDigest: string;
-}): Promise<SegmentCacheDescriptor> {
+}): Promise<UnitCacheDescriptor> {
   const tenantDigest = await hmacSha256Hex(
     options.keyBytes,
     ["language-tools/cache-tenant@1", options.tenantScope].join("\u001f"),
   );
   const normalizedTextDigest = await hmacSha256Hex(
     options.keyBytes,
-    [NORMALIZATION_SEMANTICS_REVISION, options.item.segment.text].join("\u001f"),
+    [NORMALIZATION_SEMANTICS_REVISION, options.item.unit.text].join("\u001f"),
   );
-  const keyInputs: SegmentCacheDescriptor["keyInputs"] = {
+  const keyInputs: UnitCacheDescriptor["keyInputs"] = {
     schema: CACHE_KEY_SCHEMA,
     tenantDigest,
     lang: options.item.effectiveLang,
     backendCode: options.item.backendCode,
-    contractVersion: CONTRACT_VERSION,
     capabilityRevision: CAPABILITY_REVISION,
-    profile: "proofread",
-    policyDigest: options.policyDigest,
-    segmentKind: options.item.segment.kind ?? null,
+    analysisProfile: options.item.unit.analysisProfile,
+    matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION,
+    disabledRules: analysisProfileDisabledRules(
+      options.item.unit.analysisProfile,
+      options.item.effectiveLang,
+    ).join(","),
     normalizedTextForm: NORMALIZATION_SEMANTICS_REVISION,
     normalizedTextDigest,
   };
@@ -563,16 +538,16 @@ async function describeSegmentCacheKey(options: {
     artifactId: `sha256:${cacheKeyDigest}`,
     cacheKeyDigest,
     keyInputs,
-    objectKey: `cache/v1/tenants/${tenantDigest}/segments/${cacheKeyDigest}.json`,
+    objectKey: `cache/v1/tenants/${tenantDigest}/units/${cacheKeyDigest}.json`,
     tenantDigest,
   };
 }
 
-async function readValidCacheArtifact(options: {
+async function readValidUnitCacheArtifact(options: {
   env: Env;
-  descriptor: SegmentCacheDescriptor;
+  descriptor: UnitCacheDescriptor;
   encryptionKeyBytes: Uint8Array<ArrayBuffer>;
-  segmentText: string;
+  unitText: string;
 }): Promise<
   { status: "hit"; findings: CanonicalFinding[] } | { status: "missing" | "invalid" | "error" }
 > {
@@ -604,7 +579,7 @@ async function readValidCacheArtifact(options: {
       await decryptPayloadWithDek({
         payload: artifact.analysis.encryptedFindings,
         dekBytes: options.encryptionKeyBytes,
-        aad: cacheArtifactAad(options.descriptor),
+        aad: unitCacheArtifactAad(options.descriptor),
       }),
     );
   } catch {
@@ -616,7 +591,7 @@ async function readValidCacheArtifact(options: {
   }
   const findings = await hydrateCachedFindings({
     findings: payload.data.findings,
-    segmentText: options.segmentText,
+    unitText: options.unitText,
   });
   if (!findings) {
     return { status: "invalid" };
@@ -624,11 +599,11 @@ async function readValidCacheArtifact(options: {
   return { status: "hit", findings };
 }
 
-async function writeCacheArtifact(options: {
+async function writeUnitCacheArtifact(options: {
   env: Env;
-  descriptor: SegmentCacheDescriptor;
+  descriptor: UnitCacheDescriptor;
   encryptionKeyBytes: Uint8Array<ArrayBuffer>;
-  segmentText: string;
+  unitText: string;
   findings: CanonicalFinding[];
 }): Promise<{ writeFailed: boolean }> {
   try {
@@ -638,7 +613,7 @@ async function writeCacheArtifact(options: {
         findings: options.findings.map(stripCanonicalFindingForCache),
       }),
       dekBytes: options.encryptionKeyBytes,
-      aad: cacheArtifactAad(options.descriptor),
+      aad: unitCacheArtifactAad(options.descriptor),
     });
     const artifact = {
       schema: CACHE_ARTIFACT_SCHEMA,
@@ -669,11 +644,11 @@ async function writeCacheArtifact(options: {
     if (written !== null) {
       return { writeFailed: false };
     }
-    const existing = await readValidCacheArtifact({
+    const existing = await readValidUnitCacheArtifact({
       env: options.env,
       descriptor: options.descriptor,
       encryptionKeyBytes: options.encryptionKeyBytes,
-      segmentText: options.segmentText,
+      unitText: options.unitText,
     });
     return { writeFailed: existing.status !== "hit" };
   } catch {
@@ -682,32 +657,35 @@ async function writeCacheArtifact(options: {
 }
 
 async function describeChunkCacheKey(options: {
-  input: SegmentCachePackInput;
+  unitCacheKeyDigests: readonly string[];
   tenantScope: string;
   keyBytes: Uint8Array<ArrayBuffer>;
-  policyDigest: string;
 }): Promise<ChunkCacheDescriptor> {
-  if (!/^[a-f0-9]{64}$/.test(options.input.chunkDigest)) {
-    throw new Error("a canonical sha256 chunk digest is required for chunk cache keys");
+  if (
+    options.unitCacheKeyDigests.length === 0 ||
+    options.unitCacheKeyDigests.some((digest) => !/^[a-f0-9]{64}$/.test(digest))
+  ) {
+    throw new Error("canonical sha256 semantic unit cache digests are required for chunk cache keys");
   }
   const tenantDigest = await hmacSha256Hex(
     options.keyBytes,
     ["language-tools/cache-tenant@1", options.tenantScope].join("\u001f"),
   );
+  const sortedUniqueDigests = [...new Set(options.unitCacheKeyDigests)].sort(compareCodeUnitStrings);
   const chunkContentDigest = await hmacSha256Hex(
     options.keyBytes,
-    [CHUNK_CACHE_CONTENT_FORM, options.input.chunkDigest].join("\u001f"),
+    canonicalJson({
+      form: CHUNK_CACHE_CONTENT_FORM,
+      unitCacheKeyDigests: sortedUniqueDigests,
+    }),
   );
   const keyInputs: ChunkCacheDescriptor["keyInputs"] = {
     schema: CHUNK_CACHE_KEY_SCHEMA,
     tenantDigest,
-    contractVersion: CONTRACT_VERSION,
     capabilityRevision: CAPABILITY_REVISION,
-    profile: "proofread",
-    policyDigest: options.policyDigest,
+    matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION,
     cacheArtifactSchema: CHUNK_CACHE_ARTIFACT_SCHEMA,
     cachePayloadSchema: CHUNK_CACHE_PAYLOAD_SCHEMA,
-    chunkSchema: options.input.chunkSchema,
     chunkContentForm: CHUNK_CACHE_CONTENT_FORM,
     chunkContentDigest,
   };
@@ -725,7 +703,7 @@ async function readValidChunkCacheArtifact(options: {
   env: Env;
   descriptor: ChunkCacheDescriptor;
   encryptionKeyBytes: Uint8Array<ArrayBuffer>;
-  segmentTextByDigest: Map<string, string>;
+  unitTextByDigest: Map<string, string>;
 }): Promise<
   | { status: "hit"; entries: Map<string, CanonicalFinding[]> }
   | { status: "missing" | "invalid" | "error" }
@@ -765,32 +743,32 @@ async function readValidChunkCacheArtifact(options: {
     return { status: "invalid" };
   }
   const payload = chunkCachePayloadSchema.safeParse(payloadValue);
-  if (!payload.success || payload.data.entries.length !== options.segmentTextByDigest.size) {
+  if (!payload.success || payload.data.entries.length !== options.unitTextByDigest.size) {
     return { status: "invalid" };
   }
 
   const entries = new Map<string, CanonicalFinding[]>();
-  const orderedCacheKeyDigests = [...options.segmentTextByDigest.keys()].sort(
+  const orderedCacheKeyDigests = [...options.unitTextByDigest.keys()].sort(
     compareCodeUnitStrings,
   );
   for (const [index, cachedFindings] of payload.data.entries.entries()) {
     const cacheKeyDigest = orderedCacheKeyDigests[index];
-    const segmentText = cacheKeyDigest
-      ? options.segmentTextByDigest.get(cacheKeyDigest)
+    const unitText = cacheKeyDigest
+      ? options.unitTextByDigest.get(cacheKeyDigest)
       : undefined;
-    if (cacheKeyDigest === undefined || segmentText === undefined) {
+    if (cacheKeyDigest === undefined || unitText === undefined) {
       return { status: "invalid" };
     }
     const findings = await hydrateCachedFindings({
       findings: cachedFindings,
-      segmentText,
+      unitText,
     });
     if (!findings) {
       return { status: "invalid" };
     }
     entries.set(cacheKeyDigest, findings);
   }
-  if (entries.size !== options.segmentTextByDigest.size) {
+  if (entries.size !== options.unitTextByDigest.size) {
     return { status: "invalid" };
   }
   return { status: "hit", entries };
@@ -801,7 +779,7 @@ async function writeChunkCacheArtifact(options: {
   descriptor: ChunkCacheDescriptor;
   encryptionKeyBytes: Uint8Array<ArrayBuffer>;
   entries: Map<string, CanonicalFinding[]>;
-  segmentTextByDigest: Map<string, string>;
+  unitTextByDigest: Map<string, string>;
 }): Promise<{ writeFailed: boolean }> {
   try {
     const encryptedFindings = await encryptPayloadWithDek({
@@ -847,7 +825,7 @@ async function writeChunkCacheArtifact(options: {
       env: options.env,
       descriptor: options.descriptor,
       encryptionKeyBytes: options.encryptionKeyBytes,
-      segmentTextByDigest: options.segmentTextByDigest,
+      unitTextByDigest: options.unitTextByDigest,
     });
     return { writeFailed: existing.status !== "hit" };
   } catch {
@@ -863,7 +841,7 @@ function chunkCacheArtifactAad(descriptor: ChunkCacheDescriptor): string {
   });
 }
 
-function cacheArtifactAad(descriptor: SegmentCacheDescriptor): string {
+function unitCacheArtifactAad(descriptor: UnitCacheDescriptor): string {
   return canonicalJson({
     schema: CACHE_AAD_SCHEMA,
     cacheKeyDigest: descriptor.cacheKeyDigest,
@@ -882,15 +860,15 @@ function stripCanonicalFindingForCache(
 
 async function hydrateCachedFindings(options: {
   findings: z.infer<typeof cachedFindingSchema>[];
-  segmentText: string;
+  unitText: string;
 }): Promise<CanonicalFinding[] | undefined> {
   const hydrated: CanonicalFinding[] = [];
   for (const finding of options.findings) {
     const end = finding.offset + finding.length;
-    if (end > options.segmentText.length) {
+    if (end > options.unitText.length) {
       return undefined;
     }
-    const exactMatchedText = options.segmentText.slice(finding.offset, end);
+    const exactMatchedText = options.unitText.slice(finding.offset, end);
     const matchedText = [...exactMatchedText]
       .slice(0, SYNC_CHECK_LIMITS.maxMatchedTextChars)
       .join("");
@@ -911,8 +889,9 @@ async function hydrateCachedFindings(options: {
 }
 
 async function callLanguageTool(options: {
-  segment: CheckRequest["segments"][number];
+  unit: CheckRequest["units"][number];
   backendCode: LanguageToolBackendCode;
+  disabledRules: readonly string[];
   ctx: ExecutionContext;
   saturationBehavior: "fail-fast" | "retry";
 }): Promise<unknown> {
@@ -923,7 +902,7 @@ async function callLanguageTool(options: {
       try {
         proxied = await withTimeout<LanguageToolProxyResult>(
           backend.proxyLanguageToolCheck(
-            languageToolRequestBody(options.segment.text, options.backendCode),
+            languageToolRequestBody(options.unit.text, options.backendCode, options.disabledRules),
           ),
           BACKEND_RPC_TIMEOUT_MS,
         );
@@ -1067,9 +1046,9 @@ async function sleep(durationMs: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, durationMs));
 }
 
-function assertOutput(value: SegmentAnalysisOutput | undefined): SegmentAnalysisOutput {
+function assertOutput(value: UnitAnalysisOutput | undefined): UnitAnalysisOutput {
   if (!value) {
-    throw new Error("segment analysis output is missing");
+    throw new Error("unit analysis output is missing");
   }
   return value;
 }

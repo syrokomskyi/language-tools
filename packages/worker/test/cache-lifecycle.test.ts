@@ -5,25 +5,25 @@ import {
   CACHE_ORPHAN_GRACE_MS,
   classifyCacheLifecycleObject,
   cleanupOrphanCacheArtifacts,
-  SEGMENT_CACHE_ARTIFACT_SCHEMA,
+  UNIT_CACHE_ARTIFACT_SCHEMA,
 } from "../src/lib/cache-lifecycle.js";
 
 const tenantDigest = "b".repeat(64);
 const cacheKeyDigest = "c".repeat(64);
 const otherTenantDigest = "d".repeat(64);
 
-function segmentObjectKey(tenant = tenantDigest, digest = cacheKeyDigest) {
-  return `cache/v1/tenants/${tenant}/segments/${digest}.json`;
+function unitObjectKey(tenant = tenantDigest, digest = cacheKeyDigest) {
+  return `cache/v1/tenants/${tenant}/units/${digest}.json`;
 }
 
-function segmentArtifact(options: {
+function unitArtifact(options: {
   schema?: string;
   capabilityRevision?: string;
   tenantDigest?: string;
   cacheKeyDigest?: string;
 }) {
   return JSON.stringify({
-    schema: options.schema ?? SEGMENT_CACHE_ARTIFACT_SCHEMA,
+    schema: options.schema ?? UNIT_CACHE_ARTIFACT_SCHEMA,
     cacheKeyDigest: options.cacheKeyDigest ?? cacheKeyDigest,
     keyInputs: {
       tenantDigest: options.tenantDigest ?? tenantDigest,
@@ -86,32 +86,32 @@ describe("cache lifecycle classification", () => {
 
   it("classifies a schema- and revision-compatible object as current", () => {
     const entry = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
-      bodyText: segmentArtifact({}),
+      bodyText: unitArtifact({}),
     });
     expect(entry.lifecycleClass).toBe("current");
     expect(entry.orphanReason).toBeUndefined();
-    expect(entry.artifactKind).toBe("segments");
+    expect(entry.artifactKind).toBe("units");
     expect(entry.capabilityRevision).toBe(CAPABILITY_REVISION);
   });
 
   it("classifies revision and schema drift as orphan", () => {
     const revisionDrift = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
-      bodyText: segmentArtifact({ capabilityRevision: "other-revision" }),
+      bodyText: unitArtifact({ capabilityRevision: "other-revision" }),
     });
     expect(revisionDrift.lifecycleClass).toBe("orphan");
     expect(revisionDrift.orphanReason).toBe("capability-drift");
 
     const schemaDrift = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
-      bodyText: segmentArtifact({ schema: "language-tools/segment-analysis-cache@1" }),
+      bodyText: unitArtifact({ schema: "language-tools/unit-analysis-cache@0-retired-fixture" }),
     });
     expect(schemaDrift.lifecycleClass).toBe("orphan");
     expect(schemaDrift.orphanReason).toBe("schema-drift");
@@ -119,16 +119,16 @@ describe("cache lifecycle classification", () => {
 
   it("classifies key-input mismatch and malformed bodies as unreachable", () => {
     const keyMismatch = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
-      bodyText: segmentArtifact({ tenantDigest: otherTenantDigest }),
+      bodyText: unitArtifact({ tenantDigest: otherTenantDigest }),
     });
     expect(keyMismatch.lifecycleClass).toBe("orphan");
     expect(keyMismatch.orphanReason).toBe("key-input-mismatch");
 
     const malformed = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
       bodyText: "{not-json",
@@ -139,7 +139,7 @@ describe("cache lifecycle classification", () => {
 
   it("never classifies read failures or unrecognized keys as deletable orphans", () => {
     const readFailure = classifyCacheLifecycleObject({
-      key: segmentObjectKey(),
+      key: unitObjectKey(),
       uploadedAt,
       bytes: 128,
       bodyError: new Error("read failed"),
@@ -151,7 +151,7 @@ describe("cache lifecycle classification", () => {
       key: "cache/v1/tenants/other/unknown/object.json",
       uploadedAt,
       bytes: 128,
-      bodyText: segmentArtifact({}),
+      bodyText: unitArtifact({}),
     });
     expect(unrecognized.lifecycleClass).toBe("unknown");
     expect(unrecognized.orphanReason).toBe("unrecognized-key");
@@ -164,39 +164,39 @@ describe("cache orphan cleanup", () => {
     const freshUploaded = new Date(Date.now() - CACHE_ORPHAN_GRACE_MS + 1);
     const { bucket, deletedKeys, objects } = memoryBucket([
       {
-        key: segmentObjectKey(tenantDigest, "a".repeat(64)),
+        key: unitObjectKey(tenantDigest, "a".repeat(64)),
         uploaded: oldUploaded,
-        bodyText: segmentArtifact({ cacheKeyDigest: "a".repeat(64) }),
+        bodyText: unitArtifact({ cacheKeyDigest: "a".repeat(64) }),
       },
       {
-        key: segmentObjectKey(tenantDigest, "b".repeat(64)),
+        key: unitObjectKey(tenantDigest, "b".repeat(64)),
         uploaded: oldUploaded,
-        bodyText: segmentArtifact({ cacheKeyDigest: "b".repeat(64), capabilityRevision: "old" }),
+        bodyText: unitArtifact({ cacheKeyDigest: "b".repeat(64), capabilityRevision: "old" }),
       },
       {
-        key: segmentObjectKey(tenantDigest, "c".repeat(64)),
+        key: unitObjectKey(tenantDigest, "c".repeat(64)),
         uploaded: oldUploaded,
-        bodyText: segmentArtifact({ cacheKeyDigest: "c".repeat(64), schema: "old-schema" }),
+        bodyText: unitArtifact({ cacheKeyDigest: "c".repeat(64), schema: "old-schema" }),
       },
       {
-        key: segmentObjectKey(tenantDigest, "d".repeat(64)),
+        key: unitObjectKey(tenantDigest, "d".repeat(64)),
         uploaded: oldUploaded,
         bodyText: "{not-json",
       },
       {
-        key: segmentObjectKey(tenantDigest, "e".repeat(64)),
+        key: unitObjectKey(tenantDigest, "e".repeat(64)),
         uploaded: oldUploaded,
         bodyError: new Error("read failed"),
       },
       {
         key: "cache/v1/tenants/other/unknown/object.json",
         uploaded: oldUploaded,
-        bodyText: segmentArtifact({}),
+        bodyText: unitArtifact({}),
       },
       {
-        key: segmentObjectKey(tenantDigest, "f".repeat(64)),
+        key: unitObjectKey(tenantDigest, "f".repeat(64)),
         uploaded: freshUploaded,
-        bodyText: segmentArtifact({ cacheKeyDigest: "f".repeat(64), capabilityRevision: "old" }),
+        bodyText: unitArtifact({ cacheKeyDigest: "f".repeat(64), capabilityRevision: "old" }),
       },
     ]);
 
@@ -212,16 +212,16 @@ describe("cache orphan cleanup", () => {
     });
     expect(deletedKeys).toEqual([
       [
-        segmentObjectKey(tenantDigest, "b".repeat(64)),
-        segmentObjectKey(tenantDigest, "c".repeat(64)),
-        segmentObjectKey(tenantDigest, "d".repeat(64)),
+        unitObjectKey(tenantDigest, "b".repeat(64)),
+        unitObjectKey(tenantDigest, "c".repeat(64)),
+        unitObjectKey(tenantDigest, "d".repeat(64)),
       ],
     ]);
     expect(objects.map((object) => object.key)).toEqual([
-      segmentObjectKey(tenantDigest, "a".repeat(64)),
-      segmentObjectKey(tenantDigest, "e".repeat(64)),
+      unitObjectKey(tenantDigest, "a".repeat(64)),
+      unitObjectKey(tenantDigest, "e".repeat(64)),
       "cache/v1/tenants/other/unknown/object.json",
-      segmentObjectKey(tenantDigest, "f".repeat(64)),
+      unitObjectKey(tenantDigest, "f".repeat(64)),
     ]);
   });
 
@@ -229,14 +229,14 @@ describe("cache orphan cleanup", () => {
     const uploadedAt = new Date("2026-12-25T00:00:00.000Z");
     const { bucket, deletedKeys } = memoryBucket([
       {
-        key: segmentObjectKey(),
+        key: unitObjectKey(),
         uploaded: uploadedAt,
-        bodyText: segmentArtifact({}),
+        bodyText: unitArtifact({}),
       },
       {
-        key: segmentObjectKey(tenantDigest, "b".repeat(64)),
+        key: unitObjectKey(tenantDigest, "b".repeat(64)),
         uploaded: uploadedAt,
-        bodyText: segmentArtifact({ cacheKeyDigest: "b".repeat(64), capabilityRevision: "old" }),
+        bodyText: unitArtifact({ cacheKeyDigest: "b".repeat(64), capabilityRevision: "old" }),
       },
     ]);
     const audit = await auditCacheLifecycle(bucket);

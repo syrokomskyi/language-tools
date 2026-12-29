@@ -13,11 +13,7 @@ import {
 import { capabilityStatusForLanguage } from "./capabilities.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { backendLanguageCode, shapeFindingForDetailLevel } from "./languagetool.js";
-import {
-  analyzeSegmentBatch,
-  BACKEND_POOL_INSTANCE,
-  analysisCachePolicyDigest,
-} from "./segment-analysis.js";
+import { analyzeUnitBatch, BACKEND_POOL_INSTANCE } from "./segment-analysis.js";
 import {
   completeInteractiveCheckMetering,
   startInteractiveCheckMetering,
@@ -71,35 +67,31 @@ export async function executeCheck(options: {
 }): Promise<CheckResponse> {
   const detailLevel = options.request.detailLevel ?? "minimal";
   const env = options.env;
-  const tenantScope = `${options.accessConsumerId}\u001f${options.request.tenantNamespace}`;
+  const tenantScope = `${options.accessConsumerId}${options.request.tenantNamespace}`;
   const coverageFacts: CoverageFact[] = [];
   const analyzable: Array<{
-    segment: CheckRequest["segments"][number];
+    unit: CheckRequest["units"][number];
     effectiveLang: string;
     backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
     resultIndex: number;
   }> = [];
 
-  options.request.segments.forEach((segment, resultIndex) => {
-    const effectiveLang = segment.lang ?? options.request.lang;
+  options.request.units.forEach((unit, resultIndex) => {
+    const effectiveLang = unit.lang ?? options.request.lang;
     if (!effectiveLang) {
-      throw serviceError(
-        400,
-        "invalid_request",
-        "Every segment requires an effective language.",
-        false,
-        {
-          segmentId: segment.segmentId,
-        },
-      );
+      throw serviceError(400, "invalid_request", "Every unit requires an effective language.", false, {
+        unitId: unit.unitId,
+      });
     }
 
     const status = capabilityStatusForLanguage(effectiveLang);
     const backendCode = backendLanguageCode(effectiveLang);
     const checked = status !== "unsupported" && backendCode !== undefined;
     coverageFacts.push({
-      segmentId: segment.segmentId,
+      unitId: unit.unitId,
       lang: effectiveLang,
+      unitKind: unit.unitKind,
+      analysisProfile: unit.analysisProfile,
       status,
       checked,
       ...(checked
@@ -110,7 +102,7 @@ export async function executeCheck(options: {
     });
 
     if (checked && backendCode) {
-      analyzable.push({ segment, effectiveLang, backendCode, resultIndex });
+      analyzable.push({ unit, effectiveLang, backendCode, resultIndex });
     }
   });
 
@@ -121,10 +113,10 @@ export async function executeCheck(options: {
         tenantScope,
         tenantNamespace: options.request.tenantNamespace,
         detailLevel,
-        segmentCount: options.request.segments.length,
-        charCount: options.request.segments.reduce((sum, segment) => sum + segment.text.length, 0),
-        checkedSegmentCount: analyzable.length,
-        checkedCharCount: analyzable.reduce((sum, item) => sum + item.segment.text.length, 0),
+        unitCount: options.request.units.length,
+        charCount: options.request.units.reduce((sum, unit) => sum + unit.text.length, 0),
+        checkedUnitCount: analyzable.length,
+        checkedCharCount: analyzable.reduce((sum, item) => sum + item.unit.text.length, 0),
       });
     } catch {
       throw serviceError(
@@ -137,10 +129,10 @@ export async function executeCheck(options: {
   }
 
   try {
-    const analyzed = await analyzeSegmentBatch({
+    const analyzed = await analyzeUnitBatch({
       items: analyzable.map((item) => ({
         documentId: options.request.documentId,
-        segment: item.segment,
+        unit: item.unit,
         effectiveLang: item.effectiveLang,
         backendCode: item.backendCode,
       })),
@@ -148,32 +140,36 @@ export async function executeCheck(options: {
       ctx: options.ctx,
       concurrency: WORKER_ANALYSIS_CONCURRENCY,
       cacheConcurrency: WORKER_CACHE_LOOKUP_CONCURRENCY,
-      ...(env ? { env, cachePolicyDigest: await analysisCachePolicyDigest() } : {}),
+      ...(env ? { env } : {}),
     });
 
     const resultsByIndex = new Map<number, CheckResult>();
     analyzed.forEach((output, index) => {
       const item = analyzable[index];
+      if (!item) {
+        throw new Error("unit analysis result index is missing");
+      }
       resultsByIndex.set(item.resultIndex, shapeCheckResult(output, detailLevel));
     });
 
-    const results = options.request.segments
+    const results = options.request.units
       .map((_, index) => resultsByIndex.get(index))
       .filter((result): result is CheckResult => result !== undefined);
 
     const checkedCount = coverageFacts.filter((fact) => fact.checked).length;
-    const response = {
-      schema: "language-tools/check-response@1" as const,
+    const response: CheckResponse = {
+      schema: "language-tools/check-response@2",
       tenantNamespace: options.request.tenantNamespace,
       documentId: options.request.documentId,
+      unitRegistryRevision: options.request.unitRegistryRevision,
       detailLevel,
       coverage: {
         status:
           checkedCount === coverageFacts.length
-            ? ("covered" as const)
+            ? "covered"
             : checkedCount === 0
-              ? ("uncovered" as const)
-              : ("partially-covered" as const),
+              ? "uncovered"
+              : "partially-covered",
         facts: coverageFacts,
       },
       results,
@@ -193,7 +189,7 @@ export async function executeCheck(options: {
         backendRequestCount: analyzed.filter((output) => output.cache.status !== "hit").length,
         backendCharCount: analyzed
           .filter((output) => output.cache.status !== "hit")
-          .reduce((sum, output) => sum + output.input.segment.text.length, 0),
+          .reduce((sum, output) => sum + output.input.unit.text.length, 0),
         backendMsTotal: analyzed.reduce((sum, output) => sum + output.timings.backendMs, 0),
         cacheHitCount: analyzed.filter((output) => output.cache.status === "hit").length,
         cacheMissCount: analyzed.filter((output) => output.cache.status === "miss").length,
@@ -232,15 +228,17 @@ export async function executeCheck(options: {
 }
 
 function shapeCheckResult(
-  output: Awaited<ReturnType<typeof analyzeSegmentBatch>>[number],
+  output: Awaited<ReturnType<typeof analyzeUnitBatch>>[number],
   detailLevel: DetailLevel,
 ): CheckResult {
   const shapedFindings = output.findings.map((finding: Finding) =>
     shapeFindingForDetailLevel(finding, detailLevel),
   );
   return {
-    segmentId: output.input.segment.segmentId,
+    unitId: output.input.unit.unitId,
     lang: output.input.effectiveLang,
+    unitKind: output.input.unit.unitKind,
+    analysisProfile: output.input.unit.analysisProfile,
     capabilityRevision: CAPABILITY_REVISION,
     cache: {
       status: output.cache.status,
@@ -267,50 +265,32 @@ function shapeCheckResult(
 }
 
 function enforceCheckLimits(request: CheckRequest): void {
-  if (request.segments.length > SYNC_CHECK_LIMITS.maxSegments) {
-    throw serviceError(
-      413,
-      "segment_limit_exceeded",
-      "Too many segments in one synchronous check.",
-      false,
-      {
-        limit: "maxSegments",
-        max: SYNC_CHECK_LIMITS.maxSegments,
-        actual: request.segments.length,
-      },
-    );
+  if (request.units.length > SYNC_CHECK_LIMITS.maxUnits) {
+    throw serviceError(413, "unit_limit_exceeded", "Too many units in one synchronous check.", false, {
+      limit: "maxUnits",
+      max: SYNC_CHECK_LIMITS.maxUnits,
+      actual: request.units.length,
+    });
   }
 
   let totalChars = 0;
-  for (const segment of request.segments) {
-    if (segment.text.length > SYNC_CHECK_LIMITS.maxSegmentChars) {
-      throw serviceError(
-        413,
-        "payload_too_large",
-        "A segment exceeds the typed text length limit.",
-        false,
-        {
-          limit: "maxSegmentChars",
-          max: SYNC_CHECK_LIMITS.maxSegmentChars,
-          actual: segment.text.length,
-          segmentId: segment.segmentId,
-        },
-      );
+  for (const unit of request.units) {
+    if (unit.text.length > SYNC_CHECK_LIMITS.maxUnitChars) {
+      throw serviceError(413, "payload_too_large", "A unit exceeds the typed text length limit.", false, {
+        limit: "maxUnitChars",
+        max: SYNC_CHECK_LIMITS.maxUnitChars,
+        actual: unit.text.length,
+        unitId: unit.unitId,
+      });
     }
-    totalChars += segment.text.length;
+    totalChars += unit.text.length;
   }
 
   if (totalChars > SYNC_CHECK_LIMITS.maxTotalChars) {
-    throw serviceError(
-      413,
-      "payload_too_large",
-      "Synchronous check text volume exceeds the typed limit.",
-      false,
-      {
-        limit: "maxTotalChars",
-        max: SYNC_CHECK_LIMITS.maxTotalChars,
-        actual: totalChars,
-      },
-    );
+    throw serviceError(413, "payload_too_large", "Synchronous check text volume exceeds the typed limit.", false, {
+      limit: "maxTotalChars",
+      max: SYNC_CHECK_LIMITS.maxTotalChars,
+      actual: totalChars,
+    });
   }
 }

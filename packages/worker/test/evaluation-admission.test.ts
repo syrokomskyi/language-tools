@@ -24,7 +24,8 @@ function job(options: {
     inputArtifactKey: `input/evaluations/${options.evaluationId}/bundle.encrypted.json`,
     resultArtifactKey: `results/evaluations/${options.evaluationId}.json`,
     inputBytes: 128,
-    segmentCount: 1,
+    evaluatedUnitCount: 1,
+    excludedUnitCount: 0,
     documentCount: 1,
     workflowInstanceId: options.evaluationId,
   };

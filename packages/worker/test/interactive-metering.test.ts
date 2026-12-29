@@ -26,9 +26,9 @@ function meteringInput(tenantScope = "token\u001finteractive") {
     tenantScope,
     tenantNamespace: "interactive",
     detailLevel: "diagnostic" as const,
-    segmentCount: 3,
+    unitCount: 3,
     charCount: 90,
-    checkedSegmentCount: 2,
+    checkedUnitCount: 2,
     checkedCharCount: 60,
   };
 }
@@ -64,9 +64,9 @@ describe("interactive check metering store", () => {
       succeeded: 1,
       failed: 0,
       admittedIncomplete: 0,
-      segments: 3,
+      units: 3,
       chars: 90,
-      checkedSegments: 2,
+      checkedUnits: 2,
       checkedChars: 60,
       responseBytes: 512,
       findings: 2,

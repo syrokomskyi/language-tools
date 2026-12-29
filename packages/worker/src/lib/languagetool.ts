@@ -1,7 +1,8 @@
 import {
-  CAPABILITY_REVISION,
+  ANALYSIS_PROFILE_MATRIX_REVISION,
   LANGUAGETOOL_SERVER_VERSION,
   SYNC_CHECK_LIMITS,
+  type AnalysisProfile,
   type Finding,
   computeFindingFingerprint,
   sha256Hex,
@@ -57,13 +58,18 @@ export function backendLanguageCode(lang: string): LanguageToolBackendCode | und
   }
 }
 
+// @ai-invariant[INV-backend-rule-treatment-01]: Analysis-profile treatment reaches the pinned backend only as exact matrix-derived disabledRules; submitted text, offsets, language, and all other request semantics remain byte-identical. (checked-by: test:packages/worker/test/languagetool.test.ts)
 export function languageToolRequestBody(
   text: string,
   backendCode: LanguageToolBackendCode,
+  disabledRules: readonly string[] = [],
 ): string {
   const params = new URLSearchParams();
   params.set("text", text);
   params.set("language", backendCode);
+  if (disabledRules.length > 0) {
+    params.set("disabledRules", disabledRules.join(","));
+  }
   return params.toString();
 }
 
@@ -102,7 +108,7 @@ export async function normalizeLanguageToolResponseCanonical(options: {
       throw serviceError(
         503,
         "backend_unavailable",
-        "Language backend returned offsets outside the analyzed segment.",
+        "Language backend returned offsets outside the analyzed unit.",
         true,
         { backend: "languagetool" },
       );
@@ -146,7 +152,9 @@ export async function normalizeLanguageToolResponse(options: {
   text: string;
   tenantScope: string;
   documentId: string;
-  segmentId: string;
+  unitId: string;
+  effectiveLang: string;
+  analysisProfile: AnalysisProfile;
 }): Promise<Finding[]> {
   const canonicalFindings = await normalizeLanguageToolResponseCanonical({
     payload: options.payload,
@@ -158,7 +166,9 @@ export async function normalizeLanguageToolResponse(options: {
         finding,
         tenantScope: options.tenantScope,
         documentId: options.documentId,
-        segmentId: options.segmentId,
+        unitId: options.unitId,
+        effectiveLang: options.effectiveLang,
+        analysisProfile: options.analysisProfile,
       }),
     ),
   );
@@ -168,14 +178,19 @@ export async function bindCanonicalFinding(options: {
   finding: CanonicalFinding;
   tenantScope: string;
   documentId: string;
-  segmentId: string;
+  unitId: string;
+  effectiveLang: string;
+  analysisProfile: AnalysisProfile;
 }): Promise<Finding> {
   const { matchedTextHash, ...canonical } = options.finding;
   const end = canonical.offset + canonical.length;
   const fingerprint = await computeFindingFingerprint({
     tenantScope: options.tenantScope,
     documentId: options.documentId,
-    segmentId: options.segmentId,
+    unitId: options.unitId,
+    effectiveLang: options.effectiveLang,
+    analysisProfile: options.analysisProfile,
+    matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION,
     offsetStart: canonical.offset,
     offsetEnd: end,
     ruleId: canonical.rule.id,

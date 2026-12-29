@@ -23,7 +23,7 @@ export async function capabilitiesDocument(): Promise<CapabilitiesResponse> {
     throw new Error(`no capability composition is registered for ${CAPABILITY_REVISION}`);
   }
   return {
-    schema: "language-tools/capabilities@1",
+    schema: "language-tools/capabilities@2",
     generatedAt: new Date().toISOString(),
     capabilityRevision: CAPABILITY_REVISION,
     capabilityComposition: {

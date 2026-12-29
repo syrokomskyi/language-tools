@@ -1,11 +1,16 @@
 import {
+  ANALYSIS_PROFILE_MATRIX_REVISION,
   CAPABILITY_REVISION,
   EVALUATION_LIMITS,
   RESULT_BYTE_LIMITS,
+  aggregateExcludedUnitsAccounting,
+  computeCapabilityCompositionDigest,
   evaluationCreateRequestSchema,
   evaluationInputArtifactCreateRequestSchema,
-  computeCapabilityCompositionDigest,
+  inputBundleCounts,
+  summarizeEvaluationInputBundle,
   type EditorialPolicy,
+  type EditorialPolicyScope,
   type EvaluationCoverageFact,
   type EvaluationCreateRequest,
   type EvaluationEvidence,
@@ -16,19 +21,22 @@ import {
 import { capabilityStatusForLanguage } from "./capabilities.js";
 import { backendLanguageCode, shapeFindingForDetailLevel } from "./languagetool.js";
 import {
+  createEvaluationInputChunks,
   evaluationInputControlSchema,
   type EvaluationChunkResult,
   type EvaluationInputChunk,
   type EvaluationInputControl,
 } from "./evaluation-chunks.js";
 import { canonicalJson, sha256Hex } from "./evaluation-crypto.js";
-import { analysisCachePolicyDigest, analyzeSegmentBatch } from "./segment-analysis.js";
+import { analyzeUnitBatch } from "./segment-analysis.js";
 import { enforceJsonByteLimit } from "./output-bytes.js";
 import { serviceError } from "./service-error.js";
 
 const EVALUATION_ANALYSIS_CONCURRENCY = 2;
 const EVALUATION_CACHE_LOOKUP_CONCURRENCY = 6;
 const DIAGNOSTIC_CACHE_ARTIFACT_ID_LIMIT = 16;
+
+export { inputBundleCounts, summarizeEvaluationInputBundle };
 
 export function parseEvaluationCreateRequest(bodyText: string): EvaluationCreateRequest {
   const parsed = evaluationCreateRequestSchema.safeParse(parseJsonBody(bodyText));
@@ -88,8 +96,6 @@ function parseJsonBody(bodyText: string): unknown {
   }
 }
 
-export { inputBundleCounts, summarizeEvaluationInputBundle } from "@warpgogol/language-tools";
-
 export function validateEvaluationInputBundle(bundle: InputBundle): void {
   enforceEvaluationLimits(bundle);
   enforceCoveragePolicyRules(bundle);
@@ -111,34 +117,34 @@ export function enforceEvaluationLimits(bundle: InputBundle): void {
     );
   }
 
-  let segmentCount = 0;
+  let unitCount = 0;
   let totalChars = 0;
   for (const document of documents) {
-    for (const segment of document.segments) {
-      segmentCount += 1;
-      totalChars += segment.text.length;
-      if (segment.text.length > EVALUATION_LIMITS.maxSegmentChars) {
+    for (const unit of document.units) {
+      unitCount += 1;
+      totalChars += unit.text.length;
+      if (unit.text.length > EVALUATION_LIMITS.maxUnitChars) {
         throw serviceError(
           413,
           "payload_too_large",
-          "An evaluation segment exceeds the typed text length limit.",
+          "An evaluation unit exceeds the typed text length limit.",
           false,
           {
-            limit: "maxSegmentChars",
-            max: EVALUATION_LIMITS.maxSegmentChars,
-            actual: segment.text.length,
-            segmentId: segment.segmentId,
+            limit: "maxUnitChars",
+            max: EVALUATION_LIMITS.maxUnitChars,
+            actual: unit.text.length,
+            unitId: unit.unitId,
           },
         );
       }
     }
   }
 
-  if (segmentCount > EVALUATION_LIMITS.maxSegments) {
-    throw serviceError(413, "payload_too_large", "Too many segments in one evaluation.", false, {
-      limit: "maxSegments",
-      max: EVALUATION_LIMITS.maxSegments,
-      actual: segmentCount,
+  if (unitCount > EVALUATION_LIMITS.maxUnits) {
+    throw serviceError(413, "payload_too_large", "Too many units in one evaluation.", false, {
+      limit: "maxUnits",
+      max: EVALUATION_LIMITS.maxUnits,
+      actual: unitCount,
     });
   }
   if (totalChars > EVALUATION_LIMITS.maxTotalChars) {
@@ -163,7 +169,7 @@ export function enforceCoveragePolicyRules(bundle: InputBundle): void {
       throw serviceError(
         400,
         "invalid_request",
-        "Coverage policy may contain only one rule per language in v1.",
+        "Coverage policy may contain only one rule per language in v2.",
         false,
         { lang: rule.lang },
       );
@@ -183,24 +189,26 @@ export async function analyzeEvaluationChunk(options: {
   const coverageViolations: EvaluationChunkResult["coverageViolations"] = [];
   const analyzable: Array<{
     document: EvaluationInputChunk["documents"][number];
-    segment: EvaluationInputChunk["documents"][number]["segments"][number];
+    unit: EvaluationInputChunk["documents"][number]["units"][number];
     effectiveLang: string;
     backendCode: NonNullable<ReturnType<typeof backendLanguageCode>>;
   }> = [];
 
   for (const document of options.chunk.documents) {
-    for (const segment of document.segments) {
-      const effectiveLang = segment.lang ?? document.lang;
+    for (const unit of document.units) {
+      const effectiveLang = unit.lang ?? document.lang;
       if (!effectiveLang) {
-        throw new Error("evaluation segment is missing an effective language");
+        throw new Error("evaluation unit is missing an effective language");
       }
       const status = capabilityStatusForLanguage(effectiveLang);
       const backendCode = backendLanguageCode(effectiveLang);
       const checked = status !== "unsupported" && backendCode !== undefined;
       coverageFacts.push({
         documentId: document.documentId,
-        segmentId: segment.segmentId,
+        unitId: unit.unitId,
         lang: effectiveLang,
+        unitKind: unit.unitKind,
+        analysisProfile: unit.analysisProfile,
         status,
         checked,
         ...(checked
@@ -212,23 +220,24 @@ export async function analyzeEvaluationChunk(options: {
       evaluateCoveragePolicy({
         policy: options.policy,
         documentId: document.documentId,
-        segmentId: segment.segmentId,
+        unitId: unit.unitId,
+        unitKind: unit.unitKind,
+        analysisProfile: unit.analysisProfile,
         lang: effectiveLang,
         capabilityStatus: status,
         checked,
         violations: coverageViolations,
       });
       if (checked && backendCode) {
-        analyzable.push({ document, segment, effectiveLang, backendCode });
+        analyzable.push({ document, unit, effectiveLang, backendCode });
       }
     }
   }
 
-  const chunkDigest = await sha256Hex(canonicalJson(options.chunk));
-  const analyzed = await analyzeSegmentBatch({
+  const analyzed = await analyzeUnitBatch({
     items: analyzable.map((item) => ({
       documentId: item.document.documentId,
-      segment: item.segment,
+      unit: item.unit,
       effectiveLang: item.effectiveLang,
       backendCode: item.backendCode,
     })),
@@ -237,25 +246,23 @@ export async function analyzeEvaluationChunk(options: {
     concurrency: EVALUATION_ANALYSIS_CONCURRENCY,
     cacheConcurrency: EVALUATION_CACHE_LOOKUP_CONCURRENCY,
     backendSaturation: "retry",
-    cachePack: {
-      chunkSchema: options.chunk.schema,
-      chunkDigest,
-    },
-    ...(options.env
-      ? { env: options.env, cachePolicyDigest: await analysisCachePolicyDigest() }
-      : {}),
+    cachePack: { enabled: true },
+    ...(options.env ? { env: options.env } : {}),
   });
 
   const findings: EvaluationFinding[] = [];
   let suppressedFindings = 0;
   analyzed.forEach((output, index) => {
     const item = analyzable[index];
+    if (!item) {
+      throw new Error("evaluation unit analysis result index is missing");
+    }
     for (const finding of output.findings) {
       if (
         isSuppressedByEditorialPolicy({
           policy: options.policy,
           documentId: item.document.documentId,
-          segment: item.segment,
+          unit: item.unit,
           lang: item.effectiveLang,
           finding,
         })
@@ -265,16 +272,17 @@ export async function analyzeEvaluationChunk(options: {
       }
       findings.push({
         documentId: item.document.documentId,
-        segmentId: item.segment.segmentId,
+        unitId: item.unit.unitId,
         lang: item.effectiveLang,
-        ...(item.segment.kind ? { kind: item.segment.kind } : {}),
+        unitKind: item.unit.unitKind,
+        analysisProfile: item.unit.analysisProfile,
         finding,
       });
     }
   });
 
   return {
-    schema: "language-tools/evaluation-chunk-result@1",
+    schema: "language-tools/evaluation-chunk-result@2",
     chunkIndex: options.chunk.chunkIndex,
     coverageFacts,
     coverageViolations,
@@ -284,6 +292,7 @@ export async function analyzeEvaluationChunk(options: {
   };
 }
 
+// @ai-invariant[INV-unit-evidence-01]: Evaluation evidence identifies evaluated inventory by semantic unitId, carries producer registry provenance and active matrix provenance, and derives evaluated/excluded counts only from plaintext-free control accounting. (checked-by: test:packages/worker/test/evaluation-engine.test.ts)
 export async function buildEvaluationEvidence(options: {
   evaluationId: string;
   tenantNamespace: string;
@@ -338,7 +347,7 @@ export async function buildEvaluationEvidence(options: {
   const cache = await summarizeEvaluationCache(ordered, options.detailLevel);
 
   const evidence: EvaluationEvidence = {
-    schema: "language-tools/evaluation-evidence@1" as const,
+    schema: "language-tools/evaluation-evidence@2",
     evaluationId: options.evaluationId,
     tenantNamespace: options.tenantNamespace,
     detailLevel: options.detailLevel,
@@ -348,6 +357,9 @@ export async function buildEvaluationEvidence(options: {
       policy: options.control.inputDigests.policy,
       baseline: options.control.inputDigests.baseline,
     },
+    counts: options.control.counts,
+    excludedUnits: options.control.excludedUnits,
+    unitRegistryRevisions: options.control.unitRegistryRevisions,
     coverage: {
       status:
         checkedCount === coverageFacts.length
@@ -378,6 +390,9 @@ export async function buildEvaluationEvidence(options: {
       backend: "languagetool",
       capabilityRevision: CAPABILITY_REVISION,
       capabilityCompositionDigest: await computeCapabilityCompositionDigest(),
+      analysisProfileMatrix: {
+        revision: ANALYSIS_PROFILE_MATRIX_REVISION,
+      },
       productRevision: options.productRevision,
       bundleRevision: options.control.bundleRevision,
       corpusSchema: options.control.corpusSchema,
@@ -416,51 +431,54 @@ export async function analyzeEvaluationBundle(options: {
   ctx: ExecutionContext;
   env?: Env;
 }): Promise<EvaluationEvidence> {
-  const chunk: EvaluationInputChunk = {
-    schema: "language-tools/evaluation-input-chunk@1",
-    chunkIndex: 0,
-    totalChunks: 1,
-    documents: options.bundle.corpus.documents,
-  };
-  const chunkResult = await analyzeEvaluationChunk({
-    tenantScope: `${options.accessConsumerId}\u001f${options.tenantNamespace}`,
-    policy: options.bundle.policy,
-    chunk,
-    ctx: options.ctx,
-    ...(options.env ? { env: options.env } : {}),
-  });
-  const control = await controlForSingleChunkBundle(options.bundle, options.inputDigest);
+  const chunks = createEvaluationInputChunks(options.bundle);
+  const chunkResults: EvaluationChunkResult[] = [];
+  for (const chunk of chunks) {
+    chunkResults.push(
+      await analyzeEvaluationChunk({
+        tenantScope: `${options.accessConsumerId}${options.tenantNamespace}`,
+        policy: options.bundle.policy,
+        chunk,
+        ctx: options.ctx,
+        ...(options.env ? { env: options.env } : {}),
+      }),
+    );
+  }
+  const control = await controlForDirectBundle(options.bundle, options.inputDigest, chunks);
   return buildEvaluationEvidence({
     evaluationId: options.evaluationId,
     tenantNamespace: options.tenantNamespace,
     detailLevel: options.detailLevel,
     inputDigest: options.inputDigest,
     control,
-    chunkResults: [chunkResult],
+    chunkResults,
     productRevision: options.productRevision,
   });
 }
 
-async function controlForSingleChunkBundle(
+async function controlForDirectBundle(
   bundle: InputBundle,
   inputDigest: string,
+  chunks: EvaluationInputChunk[],
 ): Promise<EvaluationInputControl> {
-  const [corpusDigest, policyDigest, baselineDigest] = await Promise.all([
-    sha256Hex(canonicalJson(bundle.corpus)),
-    sha256Hex(canonicalJson(bundle.policy)),
-    sha256Hex(canonicalJson(bundle.baseline)),
-  ]);
-  const segmentCount = bundle.corpus.documents.reduce(
-    (sum, document) => sum + document.segments.length,
-    0,
-  );
-  const charCount = bundle.corpus.documents.reduce(
-    (sum, document) =>
-      sum + document.segments.reduce((inner, segment) => inner + segment.text.length, 0),
-    0,
+  const summary = await summarizeEvaluationInputBundle(bundle);
+  const excludedUnits = await aggregateExcludedUnitsAccounting(bundle.corpus.documents);
+  const chunkDescriptors = await Promise.all(
+    chunks.map(async (chunk) => ({
+      index: chunk.chunkIndex,
+      artifactKey: "in-memory",
+      resultArtifactKey: "in-memory",
+      digest: `sha256:${await sha256Hex(canonicalJson(chunk))}`,
+      documentCount: chunk.documents.length,
+      unitCount: chunk.documents.reduce((sum, document) => sum + document.units.length, 0),
+      charCount: chunk.documents.reduce(
+        (sum, document) => sum + document.units.reduce((inner, unit) => inner + unit.text.length, 0),
+        0,
+      ),
+    })),
   );
   return evaluationInputControlSchema.parse({
-    schema: "language-tools/evaluation-input-control@1",
+    schema: "language-tools/evaluation-input-control@2",
     bundleRevision: bundle.bundleRevision,
     tenantNamespace: bundle.tenantNamespace,
     createdAt: bundle.createdAt,
@@ -470,31 +488,22 @@ async function controlForSingleChunkBundle(
     editorial: bundle.editorial,
     inputDigests: {
       bundle: inputDigest,
-      corpus: `sha256:${corpusDigest}`,
-      policy: `sha256:${policyDigest}`,
-      baseline: `sha256:${baselineDigest}`,
+      corpus: summary.digests.corpus,
+      policy: summary.digests.policy,
+      baseline: summary.digests.baseline,
     },
-    counts: {
-      documents: bundle.corpus.documents.length,
-      segments: segmentCount,
-      chars: charCount,
-    },
-    chunks: [
-      {
-        index: 0,
-        artifactKey: "in-memory",
-        resultArtifactKey: "in-memory",
-        digest: `sha256:${"0".repeat(64)}`,
-        documentCount: bundle.corpus.documents.length,
-        segmentCount,
-        charCount,
-      },
-    ],
+    counts: inputBundleCounts(bundle),
+    excludedUnits,
+    unitRegistryRevisions: bundle.corpus.documents.map((document) => ({
+      documentId: document.documentId,
+      unitRegistryRevision: document.unitRegistryRevision,
+    })),
+    chunks: chunkDescriptors,
   });
 }
 
 function summarizeChunkCache(
-  analyzed: Awaited<ReturnType<typeof analyzeSegmentBatch>>,
+  analyzed: Awaited<ReturnType<typeof analyzeUnitBatch>>,
   enabled: boolean,
 ): EvaluationChunkResult["cache"] {
   const artifactIds = [
@@ -543,21 +552,28 @@ async function summarizeEvaluationCache(
 function evaluateCoveragePolicy(options: {
   policy: EditorialPolicy;
   documentId: string;
-  segmentId: string;
+  unitId: string;
+  unitKind: string;
+  analysisProfile: "prose" | "fragment";
   lang: string;
   capabilityStatus: EvaluationCoverageFact["status"];
   checked: boolean;
   violations: EvaluationEvidence["coverage"]["violations"];
 }): void {
+  const base = {
+    documentId: options.documentId,
+    unitId: options.unitId,
+    unitKind: options.unitKind,
+    analysisProfile: options.analysisProfile,
+    lang: options.lang,
+    capabilityStatus: options.capabilityStatus,
+    checked: options.checked,
+  };
   const rule = options.policy.coverage.find((entry) => entry.lang === options.lang);
   if (!rule) {
     options.violations.push({
-      segmentId: options.segmentId,
-      documentId: options.documentId,
-      lang: options.lang,
+      ...base,
       coverageRule: "missing-policy",
-      capabilityStatus: options.capabilityStatus,
-      checked: options.checked,
       reason: "coverage policy does not contain an explicit rule for this language",
     });
     return;
@@ -565,12 +581,8 @@ function evaluateCoveragePolicy(options: {
 
   if (rule.rule === "require-verified" && options.capabilityStatus !== "verified") {
     options.violations.push({
-      segmentId: options.segmentId,
-      documentId: options.documentId,
-      lang: options.lang,
+      ...base,
       coverageRule: rule.rule,
-      capabilityStatus: options.capabilityStatus,
-      checked: options.checked,
       reason: "language capability is not evidence-verified",
     });
     return;
@@ -581,12 +593,8 @@ function evaluateCoveragePolicy(options: {
     !["verified", "supported", "spell-only"].includes(options.capabilityStatus)
   ) {
     options.violations.push({
-      segmentId: options.segmentId,
-      documentId: options.documentId,
-      lang: options.lang,
+      ...base,
       coverageRule: rule.rule,
-      capabilityStatus: options.capabilityStatus,
-      checked: options.checked,
       reason: "language capability is below the spell-only evidence floor",
     });
     return;
@@ -598,12 +606,8 @@ function evaluateCoveragePolicy(options: {
     Date.parse(rule.expiresAt) <= Date.now()
   ) {
     options.violations.push({
-      segmentId: options.segmentId,
-      documentId: options.documentId,
-      lang: options.lang,
+      ...base,
       coverageRule: rule.rule,
-      capabilityStatus: options.capabilityStatus,
-      checked: options.checked,
       reason: "allow-uncovered allowance has expired",
     });
   }
@@ -612,13 +616,15 @@ function evaluateCoveragePolicy(options: {
 function isSuppressedByEditorialPolicy(options: {
   policy: EditorialPolicy;
   documentId: string;
-  segment: EvaluationInputChunk["documents"][number]["segments"][number];
+  unit: EvaluationInputChunk["documents"][number]["units"][number];
   lang: string;
   finding: EvaluationFinding["finding"];
 }): boolean {
   const scopeInput = {
     documentId: options.documentId,
-    kind: options.segment.kind,
+    unitId: options.unit.unitId,
+    unitKind: options.unit.unitKind,
+    analysisProfile: options.unit.analysisProfile,
     lang: options.lang,
     ruleId: options.finding.rule.id,
   };
@@ -634,17 +640,12 @@ function isSuppressedByEditorialPolicy(options: {
 }
 
 function scopeMatches(
-  scope:
-    | {
-        lang?: string;
-        ruleId?: string;
-        segmentKind?: string;
-        documentGlob?: string;
-      }
-    | undefined,
+  scope: EditorialPolicyScope | undefined,
   input: {
     documentId: string;
-    kind?: string;
+    unitId: string;
+    unitKind: string;
+    analysisProfile: "prose" | "fragment";
     lang: string;
     ruleId: string;
   },
@@ -652,24 +653,25 @@ function scopeMatches(
   if (!scope) {
     return true;
   }
-  if (scope.lang && scope.lang !== input.lang) {
+  if (scope.lang !== undefined && scope.lang !== input.lang) {
     return false;
   }
-  if (scope.ruleId && scope.ruleId !== input.ruleId) {
+  if (scope.ruleId !== undefined && scope.ruleId !== input.ruleId) {
     return false;
   }
-  if (scope.segmentKind && scope.segmentKind !== input.kind) {
+  if (scope.unitKind !== undefined && scope.unitKind !== input.unitKind) {
     return false;
   }
-  if (scope.documentGlob && !globMatches(scope.documentGlob, input.documentId)) {
+  if (scope.analysisProfile !== undefined && scope.analysisProfile !== input.analysisProfile) {
+    return false;
+  }
+  if (scope.documentId !== undefined && scope.documentId !== input.documentId) {
+    return false;
+  }
+  if (scope.unitId !== undefined && scope.unitId !== input.unitId) {
     return false;
   }
   return true;
-}
-
-function globMatches(pattern: string, value: string): boolean {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`).test(value);
 }
 
 function diffBaseline(

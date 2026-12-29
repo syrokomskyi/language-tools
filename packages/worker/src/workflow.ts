@@ -42,7 +42,7 @@ type ChunkWorkItem = {
   artifactKey: string;
   resultArtifactKey: string;
   documentCount: number;
-  segmentCount: number;
+  unitCount: number;
   charCount: number;
 };
 
@@ -119,7 +119,7 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
               artifactKey: chunk.descriptor.artifactKey,
               resultArtifactKey: chunk.descriptor.resultArtifactKey,
               documentCount: chunk.descriptor.documentCount,
-              segmentCount: chunk.descriptor.segmentCount,
+              unitCount: chunk.descriptor.unitCount,
               charCount: chunk.descriptor.charCount,
             })),
           };
@@ -328,7 +328,7 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationWorkfl
           lanes: scheduledLanes.map((lane) => ({
             laneIndex: lane.laneIndex,
             estimatedChars: lane.estimatedChars,
-            segmentCount: lane.segmentCount,
+            unitCount: lane.unitCount,
             chunkIndexes: lane.chunks.map((chunk) => chunk.index),
           })),
         },

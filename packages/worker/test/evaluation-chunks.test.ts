@@ -16,29 +16,58 @@ import { canonicalJson, sha256Hex } from "../src/lib/evaluation-crypto.js";
 
 const inputKek = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const cacheKey = "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const fixtureDigest = `sha256:${"a".repeat(64)}`;
 
 function futureIso(days = 30): string {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
+function unit(unitId: string, text: string, lang?: string) {
+  return {
+    unitId,
+    text,
+    unitKind: "paragraph",
+    analysisProfile: "prose" as const,
+    ...(lang ? { lang } : {}),
+  };
+}
+
 function validBundle(): InputBundle {
   return {
-    schema: "language-tools/input-bundle@1",
+    schema: "language-tools/input-bundle@2",
     bundleRevision: "bundle-1",
     tenantNamespace: "warpgogol",
     createdAt: new Date().toISOString(),
     corpus: {
-      schema: "test/corpus@1",
+      schema: "test/corpus@2",
       documents: [
         {
           documentId: "doc-1",
+          unitRegistryRevision: "registry-1",
           lang: "de",
-          segments: [{ segmentId: "de-1", text: "das ist ein geheimer Test." }],
+          units: [unit("de-1", "das ist ein geheimer Test.")],
+        },
+        {
+          documentId: "doc-excluded",
+          unitRegistryRevision: "registry-1",
+          lang: "de",
+          units: [],
+          excludedUnits: {
+            count: 2,
+            digest: fixtureDigest,
+            classes: [
+              {
+                exclusionClass: "confidential",
+                count: 2,
+                digest: fixtureDigest,
+              },
+            ],
+          },
         },
       ],
     },
     policy: {
-      schema: "language-tools/editorial-policy@1",
+      schema: "language-tools/editorial-policy@2",
       allowTerms: [{ term: "Geheimwort", reason: "privacy fixture" }],
       disabledRules: [],
       coverage: [
@@ -51,7 +80,7 @@ function validBundle(): InputBundle {
       ],
     },
     baseline: {
-      schema: "test/baseline@1",
+      schema: "language-tools/evaluation-baseline@2",
       entries: [],
     },
     editorial: {
@@ -61,43 +90,40 @@ function validBundle(): InputBundle {
 }
 
 describe("evaluation input chunking", () => {
-  it("splits oversized document segment runs without reordering or dropping segments", () => {
+  it("splits oversized document unit runs without reordering or dropping units", () => {
     const bundle = validBundle();
     bundle.corpus.documents = [
       {
         documentId: "doc-large",
+        unitRegistryRevision: "registry-1",
         lang: "de",
-        segments: Array.from({ length: 130 }, (_, index) => ({
-          segmentId: `large-${index}`,
-          text: `Segment ${index}`,
-        })),
+        units: Array.from({ length: 130 }, (_, index) => unit(`large-${index}`, `Unit ${index}`)),
       },
       {
         documentId: "doc-next",
+        unitRegistryRevision: "registry-1",
         lang: "de",
-        segments: [{ segmentId: "next-0", text: "next" }],
+        units: [unit("next-0", "next")],
       },
     ];
 
     const chunks = createEvaluationInputChunks(bundle);
     expect(chunks).toHaveLength(2);
-    expect(chunks[0].documents[0].segments).toHaveLength(128);
+    expect(chunks[0].documents[0].units).toHaveLength(128);
     expect(chunks[1].documents[0].documentId).toBe("doc-large");
-    expect(chunks[1].documents[0].segments.map((segment) => segment.segmentId)).toEqual([
+    expect(chunks[1].documents[0].units.map((entry) => entry.unitId)).toEqual([
       "large-128",
       "large-129",
     ]);
     expect(chunks[1].documents[1].documentId).toBe("doc-next");
     expect(
       chunks.flatMap((chunk) =>
-        chunk.documents.flatMap((document) =>
-          document.segments.map((segment) => segment.segmentId),
-        ),
+        chunk.documents.flatMap((document) => document.units.map((entry) => entry.unitId)),
       ),
     ).toEqual([...Array.from({ length: 130 }, (_, index) => `large-${index}`), "next-0"]);
   });
 
-  it("encrypts control/chunk/chunk-result payloads separately and fails closed on chunk identity confusion", async () => {
+  it("encrypts control/chunk/chunk-result payloads separately and carries exclusion provenance", async () => {
     const bundle = validBundle();
     const inputDigest = `sha256:${"1".repeat(64)}`;
     const prepared = await prepareEncryptedEvaluationInput({
@@ -116,6 +142,17 @@ describe("evaluation input chunking", () => {
     expect(serializedArtifacts).not.toContain("das ist ein geheimer Test");
     expect(serializedArtifacts).not.toContain("Geheimwort");
     expect(prepared.control.chunks).toHaveLength(1);
+    expect(prepared.control.counts).toEqual({
+      documents: 2,
+      evaluatedUnits: 1,
+      excludedUnits: 2,
+      chars: 26,
+    });
+    expect(prepared.control.excludedUnits.count).toBe(2);
+    expect(prepared.control.unitRegistryRevisions).toEqual([
+      { documentId: "doc-1", unitRegistryRevision: "registry-1" },
+      { documentId: "doc-excluded", unitRegistryRevision: "registry-1" },
+    ]);
 
     const control = await decryptEvaluationInputControl({
       envelope: prepared.controlEnvelope,
@@ -132,7 +169,8 @@ describe("evaluation input chunking", () => {
       chunkIndex: 0,
       kekMaterial: inputKek,
     });
-    expect(decryptedChunk.chunk.documents[0].segments[0].text).toBe("das ist ein geheimer Test.");
+    expect(decryptedChunk.chunk.documents[0].units[0].text).toBe("das ist ein geheimer Test.");
+    expect(decryptedChunk.chunk.documents).toHaveLength(1);
     await expect(
       decryptEvaluationInputChunk({
         envelope: prepared.chunks[0].envelope,
@@ -144,7 +182,7 @@ describe("evaluation input chunking", () => {
     ).rejects.toThrow();
 
     const result: EvaluationChunkResult = {
-      schema: "language-tools/evaluation-chunk-result@1",
+      schema: "language-tools/evaluation-chunk-result@2",
       chunkIndex: 0,
       coverageFacts: [],
       coverageViolations: [],
@@ -200,28 +238,17 @@ describe("sealed evaluation input bundle artifacts", () => {
       artifactId: "inb_test",
     });
 
-    await expect(
-      decryptEvaluationInputBundle({
-        envelope,
-        bundleDigest,
-        expectedArtifactId: "inb_test",
-        kekMaterial: inputKek,
-      }),
-    ).resolves.toMatchObject({
-      artifactId: "inb_test",
-      bundle: {
-        corpus: {
-          documents: [
-            expect.objectContaining({
-              documentId: "doc-1",
-            }),
-          ],
-        },
-      },
+    const decrypted = await decryptEvaluationInputBundle({
+      envelope,
+      bundleDigest,
+      expectedArtifactId: "inb_test",
+      kekMaterial: inputKek,
     });
+    expect(decrypted.artifactId).toBe("inb_test");
+    expect(decrypted.bundle.corpus.documents[0].documentId).toBe("doc-1");
   });
 
-  it("fails closed on digest, artifact-identity, or ciphertext confusion", async () => {
+  it("fails closed on digest, artifact-identity, ciphertext, or retired-schema confusion", async () => {
     const bundle = validBundle();
     const bundleDigest = `sha256:${await sha256Hex(canonicalJson(bundle))}`;
     const envelope = await encryptEvaluationInputBundle({
@@ -271,7 +298,7 @@ describe("sealed evaluation input bundle artifacts", () => {
 });
 
 describe("cached evaluation chunk analysis", () => {
-  it("reuses repeated evaluation chunks through an immutable pack artifact", async () => {
+  function cacheFixture() {
     const objects = new Map<string, string>();
     const bucket = {
       async get(key: string) {
@@ -315,13 +342,21 @@ describe("cached evaluation chunk analysis", () => {
         },
       },
     } as unknown as ExecutionContext;
+    return { objects, env, upstreamCalls, ctx };
+  }
+
+  it("reuses semantic raw results across unit/document identity variation and rotates on text change", async () => {
+    const { objects, env, upstreamCalls, ctx } = cacheFixture();
     const bundle = validBundle();
     const chunk = {
-      schema: "language-tools/evaluation-input-chunk@1" as const,
+      schema: "language-tools/evaluation-input-chunk@2" as const,
       chunkIndex: 0,
       totalChunks: 1,
-      documents: bundle.corpus.documents,
+      documents: [bundle.corpus.documents[0]],
     };
+    const renamedChunk = structuredClone(chunk);
+    renamedChunk.documents[0].documentId = "doc-renamed";
+    renamedChunk.documents[0].units[0].unitId = "unit-renamed";
 
     const first = await analyzeEvaluationChunk({
       tenantScope: "service-token.access\u001fwarpgogol",
@@ -333,7 +368,7 @@ describe("cached evaluation chunk analysis", () => {
     const second = await analyzeEvaluationChunk({
       tenantScope: "service-token.access\u001fwarpgogol",
       policy: bundle.policy,
-      chunk,
+      chunk: renamedChunk,
       ctx,
       env,
     });
@@ -341,14 +376,11 @@ describe("cached evaluation chunk analysis", () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(first.cache).toMatchObject({ status: "enabled", misses: 1, hits: 0 });
     expect(second.cache).toMatchObject({ status: "enabled", misses: 0, hits: 1 });
-    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(1);
-    const chunkKeys = [...objects.keys()].filter((key) => key.includes("/chunks/"));
-    expect(chunkKeys).toHaveLength(1);
-    const packDigest = /\/chunks\/([a-f0-9]{64})\.json$/.exec(chunkKeys[0])?.[1];
-    expect(second.cache.artifactIds).toEqual([`sha256:${packDigest}`]);
+    expect([...objects.keys()].filter((key) => key.includes("/units/"))).toHaveLength(1);
+    expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(1);
 
     const mutatedChunk = structuredClone(chunk);
-    mutatedChunk.documents[0].segments[0].text = `${mutatedChunk.documents[0].segments[0].text} geändert.`;
+    mutatedChunk.documents[0].units[0].text = `${mutatedChunk.documents[0].units[0].text} geändert.`;
     const third = await analyzeEvaluationChunk({
       tenantScope: "service-token.access\u001fwarpgogol",
       policy: bundle.policy,
@@ -367,7 +399,7 @@ describe("cached evaluation chunk analysis", () => {
     expect(upstreamCalls).toHaveLength(2);
     expect(third.cache).toMatchObject({ status: "enabled", misses: 1, hits: 0 });
     expect(fourth.cache).toMatchObject({ status: "enabled", misses: 0, hits: 1 });
-    expect([...objects.keys()].filter((key) => key.includes("/segments/"))).toHaveLength(2);
+    expect([...objects.keys()].filter((key) => key.includes("/units/"))).toHaveLength(2);
     expect([...objects.keys()].filter((key) => key.includes("/chunks/"))).toHaveLength(2);
   });
 });

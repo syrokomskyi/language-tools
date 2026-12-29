@@ -4,6 +4,7 @@ import {
   RESULT_BYTE_LIMITS,
   PRODUCTION_CONTROL_POLICY_REVISION,
   SYNC_CHECK_LIMITS,
+  computeCapabilityCompositionDigest,
   evaluationResultResponseSchema,
   type EvaluationCreateRequest,
   type EvaluationInputArtifactCreateRequest,
@@ -256,7 +257,8 @@ async function createEvaluationInputArtifact(options: {
     ...(options.request.idempotencyKey ? { idempotencyKey: options.request.idempotencyKey } : {}),
     artifactKey,
     inputBytes: summary.inputBytes,
-    segmentCount: summary.counts.segments,
+    evaluatedUnitCount: summary.counts.evaluatedUnits,
+    excludedUnitCount: summary.counts.excludedUnits,
     documentCount: summary.counts.documents,
     charCount: summary.counts.chars,
   };
@@ -297,7 +299,7 @@ async function createEvaluationInputArtifact(options: {
 
 function evaluationInputArtifactCreatedBody(artifact: EvaluationInputArtifactRecord) {
   return {
-    schema: "language-tools/evaluation-input-artifact-created@1" as const,
+    schema: "language-tools/evaluation-input-artifact-created@2" as const,
     artifactId: artifact.artifactId,
     tenantNamespace: artifact.tenantNamespace,
     createdAt: artifact.createdAt,
@@ -314,7 +316,8 @@ function evaluationInputArtifactCreatedBody(artifact: EvaluationInputArtifactRec
     },
     counts: {
       documents: artifact.documentCount,
-      segments: artifact.segmentCount,
+      evaluatedUnits: artifact.evaluatedUnitCount,
+      excludedUnits: artifact.excludedUnitCount,
       chars: artifact.charCount,
     },
     inputBytes: artifact.inputBytes,
@@ -347,6 +350,7 @@ async function createEvaluation(options: {
       tenantNamespace: options.request.tenantNamespace,
       detailLevel: options.request.detailLevel,
       inputBundleDigest: inputDigest,
+      capabilityCompositionDigest: await computeCapabilityCompositionDigest(),
       client: options.request.client,
       idempotencyKey: options.request.idempotencyKey,
     }),
@@ -380,7 +384,8 @@ async function createEvaluation(options: {
   const resultArtifactKey = `results/evaluations/${evaluationId}.json`;
   let inputArtifactKey: string;
   let inputBytes: number;
-  let segmentCount: number;
+  let evaluatedUnitCount: number;
+  let excludedUnitCount: number;
   let documentCount: number;
   let artifactRecord: EvaluationInputArtifactRecord | undefined;
 
@@ -393,12 +398,14 @@ async function createEvaluation(options: {
     });
     inputArtifactKey = artifactRecord.artifactKey;
     inputBytes = artifactRecord.inputBytes;
-    segmentCount = artifactRecord.segmentCount;
+    evaluatedUnitCount = artifactRecord.evaluatedUnitCount;
+    excludedUnitCount = artifactRecord.excludedUnitCount;
     documentCount = artifactRecord.documentCount;
   } else if (options.request.inputBundle && inlineSummary) {
     inputArtifactKey = `${inputPrefix}bundle.encrypted.json`;
     inputBytes = inlineSummary.inputBytes;
-    segmentCount = inlineSummary.counts.segments;
+    evaluatedUnitCount = inlineSummary.counts.evaluatedUnits;
+    excludedUnitCount = inlineSummary.counts.excludedUnits;
     documentCount = inlineSummary.counts.documents;
     const envelope = await encryptEvaluationInputBundle({
       bundle: options.request.inputBundle,
@@ -434,7 +441,8 @@ async function createEvaluation(options: {
     inputArtifactKey,
     resultArtifactKey,
     inputBytes,
-    segmentCount,
+    evaluatedUnitCount,
+    excludedUnitCount,
     documentCount,
     workflowInstanceId: evaluationId,
   };
@@ -614,7 +622,7 @@ async function reserveInputArtifactForEvaluation(options: {
 
 function evaluationCreatedBody(job: EvaluationJobRecord, origin: string) {
   return {
-    schema: "language-tools/evaluation-created@1" as const,
+    schema: "language-tools/evaluation-created@2" as const,
     evaluationId: job.evaluationId,
     status: job.status,
     statusUrl: `${origin}/v1/evaluations/${encodeURIComponent(job.evaluationId)}`,
@@ -657,7 +665,7 @@ async function evaluationResult(options: {
   }
 
   const response = {
-    schema: "language-tools/evaluation-result@1" as const,
+    schema: "language-tools/evaluation-result@2" as const,
     evaluationId: job.evaluationId,
     tenantNamespace: job.tenantNamespace,
     status: job.status,

@@ -12,9 +12,9 @@ export type InteractiveCheckMeteringStart = {
   tenantNamespace: string;
   createdAt: string;
   detailLevel: DetailLevel;
-  segmentCount: number;
+  unitCount: number;
   charCount: number;
-  checkedSegmentCount: number;
+  checkedUnitCount: number;
   checkedCharCount: number;
 };
 
@@ -37,9 +37,9 @@ export type InteractiveCheckUsageSummary = {
   succeeded: number;
   failed: number;
   admittedIncomplete: number;
-  segments: number;
+  units: number;
   chars: number;
-  checkedSegments: number;
+  checkedUnits: number;
   checkedChars: number;
   responseBytes: number;
   findings: number;
@@ -68,7 +68,7 @@ export async function startInteractiveCheckMetering(
     `INSERT INTO interactive_check_metering (
       check_id, tenant_scope, tenant_namespace, status, created_at,
       metering_revision, contract_version, capability_revision, detail_level,
-      segment_count, char_count, checked_segment_count, checked_char_count
+      unit_count, char_count, checked_unit_count, checked_char_count
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
@@ -81,9 +81,9 @@ export async function startInteractiveCheckMetering(
       CONTRACT_VERSION,
       CAPABILITY_REVISION,
       record.detailLevel,
-      record.segmentCount,
+      record.unitCount,
       record.charCount,
-      record.checkedSegmentCount,
+      record.checkedUnitCount,
       record.checkedCharCount,
     )
     .run();
@@ -166,9 +166,9 @@ export async function summarizeInteractiveCheckMetering(
        COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0) AS succeeded,
        COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
        COALESCE(SUM(CASE WHEN status = 'admitted' THEN 1 ELSE 0 END), 0) AS admitted_incomplete,
-       COALESCE(SUM(segment_count), 0) AS segments,
+       COALESCE(SUM(unit_count), 0) AS units,
        COALESCE(SUM(char_count), 0) AS chars,
-       COALESCE(SUM(checked_segment_count), 0) AS checked_segments,
+       COALESCE(SUM(checked_unit_count), 0) AS checked_units,
        COALESCE(SUM(checked_char_count), 0) AS checked_chars,
        COALESCE(SUM(response_bytes), 0) AS response_bytes,
        COALESCE(SUM(finding_count), 0) AS findings,
@@ -191,9 +191,9 @@ export async function summarizeInteractiveCheckMetering(
     succeeded: Number(row?.succeeded ?? 0),
     failed: Number(row?.failed ?? 0),
     admittedIncomplete: Number(row?.admitted_incomplete ?? 0),
-    segments: Number(row?.segments ?? 0),
+    units: Number(row?.units ?? 0),
     chars: Number(row?.chars ?? 0),
-    checkedSegments: Number(row?.checked_segments ?? 0),
+    checkedUnits: Number(row?.checked_units ?? 0),
     checkedChars: Number(row?.checked_chars ?? 0),
     responseBytes: Number(row?.response_bytes ?? 0),
     findings: Number(row?.findings ?? 0),

@@ -59,6 +59,7 @@ export type AnalysisProfileMatrix = z.infer<typeof analysisProfileMatrixSchema>;
 const sentenceCompletionReason =
   "Live LanguageTool 6.8 audit: UPPERCASE_SENTENCE_START depends on sentence-start completion and fires on an intentionally lowercase standalone fragment; suppression is exact, per-language, and limited to fragment units.";
 
+// @ai-invariant[INV-analysis-matrix-01]: The immutable matrix is exact per-language evaluator semantics validated against the pinned audited backend inventory; unknown, duplicate, broad, or unversioned rule treatment fails closed. (checked-by: test:packages/language-tools/test/analysis-profile-matrix.test.ts)
 export const ANALYSIS_PROFILE_MATRIX: AnalysisProfileMatrix = {
   schema: ANALYSIS_PROFILE_MATRIX_SCHEMA,
   matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION,

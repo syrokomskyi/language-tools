@@ -2,14 +2,14 @@ export const EVALUATION_CHUNK_SCHEDULING_ALGORITHM = "greedy-char-lpt-v1";
 
 export type EvaluationChunkSchedulingInput = {
   index: number;
-  segmentCount: number;
+  unitCount: number;
   charCount: number;
 };
 
 export type EvaluationChunkLane<T extends EvaluationChunkSchedulingInput> = {
   laneIndex: number;
   estimatedChars: number;
-  segmentCount: number;
+  unitCount: number;
   chunks: T[];
 };
 
@@ -31,8 +31,8 @@ export function scheduleEvaluationChunks<T extends EvaluationChunkSchedulingInpu
       chunk.index < 0 ||
       !Number.isFinite(chunk.charCount) ||
       chunk.charCount < 0 ||
-      !Number.isFinite(chunk.segmentCount) ||
-      chunk.segmentCount < 0
+      !Number.isFinite(chunk.unitCount) ||
+      chunk.unitCount < 0
     ) {
       throw new Error(
         "evaluation chunk scheduling metadata must contain non-negative finite counts",
@@ -49,13 +49,13 @@ export function scheduleEvaluationChunks<T extends EvaluationChunkSchedulingInpu
   const lanes = Array.from({ length: laneCount }, (_, laneIndex) => ({
     laneIndex,
     estimatedChars: 0,
-    segmentCount: 0,
+    unitCount: 0,
     chunks: [] as T[],
   }));
   const ordered = [...chunks].sort(
     (left, right) =>
       right.charCount - left.charCount ||
-      right.segmentCount - left.segmentCount ||
+      right.unitCount - left.unitCount ||
       left.index - right.index,
   );
   for (const chunk of ordered) {
@@ -67,7 +67,7 @@ export function scheduleEvaluationChunks<T extends EvaluationChunkSchedulingInpu
     }
     selected.chunks.push(chunk);
     selected.estimatedChars += chunk.charCount;
-    selected.segmentCount += chunk.segmentCount;
+    selected.unitCount += chunk.unitCount;
   }
   return lanes;
 }

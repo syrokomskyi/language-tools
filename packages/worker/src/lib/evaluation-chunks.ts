@@ -1,11 +1,15 @@
 import {
+  aggregateExcludedUnitsAccounting,
+  aggregateExcludedUnitsAccountingSchema,
   editorialPolicySchema,
-  evaluationBaselineEntrySchema,
+  evaluationBaselineSchema,
   evaluationCoverageFactSchema,
   evaluationCoverageViolationSchema,
   evaluationDocumentSchema,
   evaluationFindingSchema,
+  inputBundleCounts,
   inputBundleSchema,
+  unitRegistryRevisionProvenanceSchema,
   type EditorialPolicy,
   type EvaluationCoverageFact,
   type EvaluationFinding,
@@ -27,19 +31,14 @@ import {
   type EncryptedPayload,
 } from "./evaluation-crypto.js";
 
-export const EVALUATION_CHUNK_MAX_SEGMENTS = 128;
+export const EVALUATION_CHUNK_MAX_UNITS = 128;
 export const EVALUATION_CHUNK_MAX_CHARS = 64_000;
 
-const INPUT_CONTROL_SCHEMA = "language-tools/evaluation-input-control@1";
-const INPUT_CHUNK_SCHEMA = "language-tools/evaluation-input-chunk@1";
-const CHUNK_RESULT_SCHEMA = "language-tools/evaluation-chunk-result@1";
+const INPUT_CONTROL_SCHEMA = "language-tools/evaluation-input-control@2";
+const INPUT_CHUNK_SCHEMA = "language-tools/evaluation-input-chunk@2";
+const CHUNK_RESULT_SCHEMA = "language-tools/evaluation-chunk-result@2";
 
 const digestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
-
-const evaluationBaselineSchema = z.strictObject({
-  schema: z.string().min(1).max(256),
-  entries: z.array(evaluationBaselineEntrySchema),
-});
 
 export const evaluationInputChunkDescriptorSchema = z.strictObject({
   index: z.number().int().nonnegative(),
@@ -47,7 +46,7 @@ export const evaluationInputChunkDescriptorSchema = z.strictObject({
   resultArtifactKey: z.string().min(1),
   digest: digestSchema,
   documentCount: z.number().int().positive(),
-  segmentCount: z.number().int().positive(),
+  unitCount: z.number().int().positive(),
   charCount: z.number().int().positive(),
 });
 
@@ -70,10 +69,13 @@ export const evaluationInputControlSchema = z.strictObject({
   }),
   counts: z.strictObject({
     documents: z.number().int().positive(),
-    segments: z.number().int().positive(),
-    chars: z.number().int().positive(),
+    evaluatedUnits: z.number().int().nonnegative(),
+    excludedUnits: z.number().int().nonnegative(),
+    chars: z.number().int().nonnegative(),
   }),
-  chunks: z.array(evaluationInputChunkDescriptorSchema).min(1),
+  excludedUnits: aggregateExcludedUnitsAccountingSchema,
+  unitRegistryRevisions: z.array(unitRegistryRevisionProvenanceSchema).min(1),
+  chunks: z.array(evaluationInputChunkDescriptorSchema),
 });
 
 export const evaluationInputChunkSchema = z.strictObject({
@@ -208,10 +210,10 @@ export async function prepareEncryptedEvaluationInput(options: {
         resultArtifactKey,
         digest,
         documentCount: chunk.documents.length,
-        segmentCount: chunk.documents.reduce((sum, document) => sum + document.segments.length, 0),
+        unitCount: chunk.documents.reduce((sum, document) => sum + document.units.length, 0),
         charCount: chunk.documents.reduce(
           (sum, document) =>
-            sum + document.segments.reduce((inner, segment) => inner + segment.text.length, 0),
+            sum + document.units.reduce((inner, unit) => inner + unit.text.length, 0),
           0,
         ),
       },
@@ -224,20 +226,13 @@ export async function prepareEncryptedEvaluationInput(options: {
     });
   }
 
-  const [corpusDigest, policyDigest, baselineDigest] = await Promise.all([
+  const [corpusDigest, policyDigest, baselineDigest, excludedUnits] = await Promise.all([
     sha256Hex(canonicalJson(options.bundle.corpus)),
     sha256Hex(canonicalJson(options.bundle.policy)),
     sha256Hex(canonicalJson(options.bundle.baseline)),
+    aggregateExcludedUnitsAccounting(options.bundle.corpus.documents),
   ]);
-  const segmentCount = options.bundle.corpus.documents.reduce(
-    (sum, document) => sum + document.segments.length,
-    0,
-  );
-  const charCount = options.bundle.corpus.documents.reduce(
-    (sum, document) =>
-      sum + document.segments.reduce((inner, segment) => inner + segment.text.length, 0),
-    0,
-  );
+  const counts = inputBundleCounts(options.bundle);
   const control: EvaluationInputControl = {
     schema: INPUT_CONTROL_SCHEMA,
     bundleRevision: options.bundle.bundleRevision,
@@ -253,11 +248,12 @@ export async function prepareEncryptedEvaluationInput(options: {
       policy: `sha256:${policyDigest}`,
       baseline: `sha256:${baselineDigest}`,
     },
-    counts: {
-      documents: options.bundle.corpus.documents.length,
-      segments: segmentCount,
-      chars: charCount,
-    },
+    counts,
+    excludedUnits,
+    unitRegistryRevisions: options.bundle.corpus.documents.map((document) => ({
+      documentId: document.documentId,
+      unitRegistryRevision: document.unitRegistryRevision,
+    })),
     chunks: encryptedChunks.map((chunk) => chunk.descriptor),
   };
   const controlPayload = await encryptPayloadWithDek({
@@ -283,19 +279,19 @@ export async function prepareEncryptedEvaluationInput(options: {
 }
 
 export function createEvaluationInputChunks(bundle: InputBundle): EvaluationInputChunk[] {
-  type FlatSegment = {
+  type FlatUnit = {
     document: InputBundle["corpus"]["documents"][number];
-    segment: InputBundle["corpus"]["documents"][number]["segments"][number];
+    unit: InputBundle["corpus"]["documents"][number]["units"][number];
   };
-  const flat: FlatSegment[] = [];
+  const flat: FlatUnit[] = [];
   for (const document of bundle.corpus.documents) {
-    for (const segment of document.segments) {
-      flat.push({ document, segment });
+    for (const unit of document.units) {
+      flat.push({ document, unit });
     }
   }
 
-  const groups: FlatSegment[][] = [];
-  let current: FlatSegment[] = [];
+  const groups: FlatUnit[][] = [];
+  let current: FlatUnit[] = [];
   let currentChars = 0;
   const flush = () => {
     if (current.length > 0) {
@@ -307,13 +303,13 @@ export function createEvaluationInputChunks(bundle: InputBundle): EvaluationInpu
   for (const item of flat) {
     if (
       current.length > 0 &&
-      (current.length >= EVALUATION_CHUNK_MAX_SEGMENTS ||
-        currentChars + item.segment.text.length > EVALUATION_CHUNK_MAX_CHARS)
+      (current.length >= EVALUATION_CHUNK_MAX_UNITS ||
+        currentChars + item.unit.text.length > EVALUATION_CHUNK_MAX_CHARS)
     ) {
       flush();
     }
     current.push(item);
-    currentChars += item.segment.text.length;
+    currentChars += item.unit.text.length;
   }
   flush();
 
@@ -322,12 +318,13 @@ export function createEvaluationInputChunks(bundle: InputBundle): EvaluationInpu
     for (const entry of entries) {
       const last = documents[documents.length - 1];
       if (last?.documentId === entry.document.documentId) {
-        last.segments.push(entry.segment);
+        last.units.push(entry.unit);
       } else {
         documents.push({
           documentId: entry.document.documentId,
+          unitRegistryRevision: entry.document.unitRegistryRevision,
           ...(entry.document.lang ? { lang: entry.document.lang } : {}),
-          segments: [entry.segment],
+          units: [entry.unit],
         });
       }
     }

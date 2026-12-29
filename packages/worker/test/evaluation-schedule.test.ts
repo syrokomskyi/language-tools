@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { scheduleEvaluationChunks } from "../src/lib/evaluation-schedule.js";
 
-function chunk(index: number, charCount: number, segmentCount = 128) {
-  return { index, charCount, segmentCount };
+function chunk(index: number, charCount: number, unitCount = 128) {
+  return { index, charCount, unitCount };
 }
 
 describe("scheduleEvaluationChunks", () => {
@@ -29,7 +29,7 @@ describe("scheduleEvaluationChunks", () => {
     expect(lanes[1].chunks.map((item) => item.index)).toEqual([1, 3]);
   });
 
-  it("uses segment count as a deterministic secondary cost tie-breaker", () => {
+  it("uses unit count as a deterministic secondary cost tie-breaker", () => {
     const lanes = scheduleEvaluationChunks(
       [chunk(0, 100, 20), chunk(1, 100, 30), chunk(2, 90, 1)],
       2,

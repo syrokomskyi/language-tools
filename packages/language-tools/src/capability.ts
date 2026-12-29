@@ -549,6 +549,7 @@ export async function computeCapabilityRevisionForComposition(
   return `ltcap2-${digest.slice("sha256:".length)}`;
 }
 
+// @ai-invariant[INV-capability-attribution-01]: Capability composition, evidence, fingerprints, cache identity, and evaluation idempotency attribute the same immutable semantic-unit/matrix generation; rotating that generation invalidates dependent cache and replay identity. (checked-by: test:packages/worker/test/capabilities.test.ts)
 export function capabilityCompositionForRevision(
   revision: string,
 ): CapabilityComposition | undefined {

@@ -1,14 +1,14 @@
 import { CAPABILITY_REVISION } from "@warpgogol/language-tools";
 import { z } from "zod";
 
-export const SEGMENT_CACHE_ARTIFACT_SCHEMA = "language-tools/segment-analysis-cache@2";
-export const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@1";
+export const UNIT_CACHE_ARTIFACT_SCHEMA = "language-tools/unit-analysis-cache@1";
+export const CHUNK_CACHE_ARTIFACT_SCHEMA = "language-tools/chunk-analysis-cache@2";
 export const CACHE_LIFECYCLE_PREFIX = "cache/v1/";
 export const CACHE_ORPHAN_GRACE_MS = 30 * 24 * 60 * 60 * 1_000;
 
 const cacheObjectKeySchema = z
   .string()
-  .regex(/^cache\/v1\/tenants\/([a-f0-9]{64})\/(segments|chunks)\/([a-f0-9]{64})\.json$/);
+  .regex(/^cache\/v1\/tenants\/([a-f0-9]{64})\/(units|chunks)\/([a-f0-9]{64})\.json$/);
 
 const cacheArtifactEnvelopeSchema = z.object({
   schema: z.string().min(1),
@@ -28,7 +28,7 @@ const cacheArtifactEnvelopeSchema = z.object({
     .optional(),
 });
 
-export type CacheArtifactKind = "segments" | "chunks";
+export type CacheArtifactKind = "units" | "chunks";
 export type CacheLifecycleClass = "current" | "orphan" | "unknown";
 export type CacheOrphanReason =
   | "schema-drift"
@@ -104,14 +104,14 @@ export function classifyCacheLifecycleObject(options: {
     return { ...base, orphanReason: "unrecognized-key" };
   }
   const keyParts =
-    /^cache\/v1\/tenants\/([a-f0-9]{64})\/(segments|chunks)\/([a-f0-9]{64})\.json$/.exec(
+    /^cache\/v1\/tenants\/([a-f0-9]{64})\/(units|chunks)\/([a-f0-9]{64})\.json$/.exec(
       keyMatch.data,
     );
   if (!keyParts) {
     return { ...base, orphanReason: "unrecognized-key" };
   }
   const tenantDigest = keyParts[1] ?? "";
-  const artifactKind: CacheArtifactKind = keyParts[2] === "chunks" ? "chunks" : "segments";
+  const artifactKind: CacheArtifactKind = keyParts[2] === "chunks" ? "chunks" : "units";
   const cacheKeyDigest = keyParts[3] ?? "";
   const withKey: CacheLifecycleClassification = {
     ...base,
@@ -139,7 +139,7 @@ export function classifyCacheLifecycleObject(options: {
     capabilityRevision: parsed.keyInputs?.capabilityRevision,
   };
   const expectedSchema =
-    artifactKind === "segments" ? SEGMENT_CACHE_ARTIFACT_SCHEMA : CHUNK_CACHE_ARTIFACT_SCHEMA;
+    artifactKind === "units" ? UNIT_CACHE_ARTIFACT_SCHEMA : CHUNK_CACHE_ARTIFACT_SCHEMA;
   if (parsed.schema !== expectedSchema) {
     return { ...classified, lifecycleClass: "orphan", orphanReason: "schema-drift" };
   }
@@ -159,7 +159,7 @@ function emptySummary(): CacheLifecycleObjectSummary {
     current: 0,
     orphan: 0,
     unknown: 0,
-    byKind: { segments: 0, chunks: 0, unrecognized: 0 },
+    byKind: { units: 0, chunks: 0, unrecognized: 0 },
     byOrphanReason: {},
   };
 }

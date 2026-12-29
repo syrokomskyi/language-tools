@@ -45,7 +45,8 @@ export type EvaluationJobRecord = {
   errorCode?: string;
   errorMessage?: string;
   inputBytes: number;
-  segmentCount: number;
+  evaluatedUnitCount: number;
+  excludedUnitCount: number;
   documentCount: number;
   workflowInstanceId: string;
 };
@@ -76,7 +77,8 @@ export type EvaluationInputArtifactRecord = {
   idempotencyKey?: string;
   artifactKey: string;
   inputBytes: number;
-  segmentCount: number;
+  evaluatedUnitCount: number;
+  excludedUnitCount: number;
   documentCount: number;
   charCount: number;
   consumedEvaluationId?: string;
@@ -98,7 +100,8 @@ type EvaluationInputArtifactRow = {
   idempotency_key: string | null;
   artifact_key: string;
   input_bytes: number;
-  segment_count: number;
+  evaluated_unit_count: number;
+  excluded_unit_count: number;
   document_count: number;
   char_count: number;
   consumed_evaluation_id: string | null;
@@ -131,7 +134,8 @@ type EvaluationRow = {
   error_code: string | null;
   error_message: string | null;
   input_bytes: number;
-  segment_count: number;
+  evaluated_unit_count: number;
+  excluded_unit_count: number;
   document_count: number;
   workflow_instance_id: string;
 };
@@ -139,6 +143,7 @@ type EvaluationRow = {
 export const REQUIRED_EVALUATION_MIGRATIONS = [
   "0001_initial_evaluation_schema.sql",
   "0002_interactive_check_metering.sql",
+  "0003_semantic_unit_counts.sql",
 ] as const;
 
 const evaluationSchemaReadyByDatabase = new WeakMap<object, Promise<void>>();
@@ -196,9 +201,9 @@ export async function insertEvaluationJob(
     `INSERT INTO evaluations (
       evaluation_id, tenant_scope, tenant_namespace, status, created_at, detail_level,
       input_digest, request_digest, idempotency_key, input_artifact_key, result_artifact_key,
-      input_bytes, segment_count, document_count, workflow_instance_id
+      input_bytes, evaluated_unit_count, excluded_unit_count, document_count, workflow_instance_id
     )
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE (SELECT COUNT(*)
              FROM evaluations
             WHERE tenant_scope = ? AND status IN ('queued', 'running')) < ?
@@ -225,7 +230,8 @@ export async function insertEvaluationJob(
       job.inputArtifactKey,
       job.resultArtifactKey,
       job.inputBytes,
-      job.segmentCount,
+      job.evaluatedUnitCount,
+      job.excludedUnitCount,
       job.documentCount,
       job.workflowInstanceId,
       job.tenantScope,
@@ -490,8 +496,8 @@ export async function insertEvaluationInputArtifact(
     `INSERT INTO evaluation_input_artifacts (
       artifact_id, tenant_scope, tenant_namespace, status, created_at, expires_at,
       bundle_digest, corpus_digest, policy_digest, baseline_digest, request_digest,
-      idempotency_key, artifact_key, input_bytes, segment_count, document_count, char_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      idempotency_key, artifact_key, input_bytes, evaluated_unit_count, excluded_unit_count, document_count, char_count
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       artifact.artifactId,
@@ -508,7 +514,8 @@ export async function insertEvaluationInputArtifact(
       artifact.idempotencyKey ?? null,
       artifact.artifactKey,
       artifact.inputBytes,
-      artifact.segmentCount,
+      artifact.evaluatedUnitCount,
+      artifact.excludedUnitCount,
       artifact.documentCount,
       artifact.charCount,
     )
@@ -765,7 +772,8 @@ function rowToInputArtifact(row: EvaluationInputArtifactRow): EvaluationInputArt
     ...(row.idempotency_key ? { idempotencyKey: row.idempotency_key } : {}),
     artifactKey: row.artifact_key,
     inputBytes: row.input_bytes,
-    segmentCount: row.segment_count,
+    evaluatedUnitCount: row.evaluated_unit_count,
+    excludedUnitCount: row.excluded_unit_count,
     documentCount: row.document_count,
     charCount: row.char_count,
     ...(row.consumed_evaluation_id ? { consumedEvaluationId: row.consumed_evaluation_id } : {}),
@@ -792,7 +800,8 @@ function rowToJob(row: EvaluationRow): EvaluationJobRecord {
     ...(row.error_code ? { errorCode: row.error_code } : {}),
     ...(row.error_message ? { errorMessage: row.error_message } : {}),
     inputBytes: row.input_bytes,
-    segmentCount: row.segment_count,
+    evaluatedUnitCount: row.evaluated_unit_count,
+    excludedUnitCount: row.excluded_unit_count,
     documentCount: row.document_count,
     workflowInstanceId: row.workflow_instance_id,
   };
