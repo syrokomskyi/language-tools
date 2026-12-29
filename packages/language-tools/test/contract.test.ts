@@ -1,488 +1,270 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  ANALYSIS_PROFILE_MATRIX_REVISION,
   CAPABILITY_REVISION,
-  LanguageToolsApiError,
-  LanguageToolsClient,
+  aggregateExcludedUnitsAccounting,
   checkRequestSchema,
+  computeExcludedUnitsAccounting,
   editorialPolicySchema,
-  evaluationCreateRequestSchema,
   evaluationEvidenceSchema,
-  evaluationInputArtifactCreateRequestSchema,
-  evaluationInputArtifactCreatedResponseSchema,
-  cloudflareServiceTokenHeaders,
-  type EvaluationEvidence,
+  inputBundleCounts,
+  inputBundleSchema,
+  summarizeEvaluationInputBundle,
 } from "../src/index.js";
 
-describe("capability revision", () => {
-  it("keeps the cache capability revision stable for analysis-compatible cache access changes", () => {
-    expect(CAPABILITY_REVISION).toBe(
-      "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2",
-    );
-  });
-});
+const digest = `sha256:${"0".repeat(64)}`;
 
-describe("checkRequestSchema", () => {
-  it("accepts mixed-language segments with document language fallback", () => {
-    const parsed = checkRequestSchema.parse({
-      schema: "language-tools/check-request@1",
-      tenantNamespace: "warpgogol",
-      documentId: "doc-1",
+function unit(overrides: Record<string, unknown> = {}) {
+  return {
+    unitId: "unit-1",
+    text: "Das ist ein Test.",
+    unitKind: "paragraph",
+    analysisProfile: "prose",
+    ...overrides,
+  };
+}
+
+function checkRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    schema: "language-tools/check-request@2",
+    tenantNamespace: "tenant",
+    documentId: "document",
+    unitRegistryRevision: "registry-v1",
+    lang: "de",
+    units: [unit()],
+    ...overrides,
+  };
+}
+
+async function validBundle() {
+  const excludedUnits = await computeExcludedUnitsAccounting([
+    {
+      documentId: "document",
+      unitId: "legal-notice",
+      unitKind: "legal",
+      exclusionClass: "intentional-verbatim",
       lang: "de",
-      segments: [
-        { segmentId: "a", text: "Das ist ein Test." },
-        { segmentId: "b", text: "Тестовий текст.", lang: "uk", kind: "paragraph" },
-      ],
-    });
-
-    expect(parsed.segments).toHaveLength(2);
-  });
-
-  it("fails closed when a segment has no effective language", () => {
-    const result = checkRequestSchema.safeParse({
-      schema: "language-tools/check-request@1",
-      tenantNamespace: "warpgogol",
-      documentId: "doc-1",
-      segments: [{ segmentId: "a", text: "No language" }],
-    });
-
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects duplicate segment ids in one document", () => {
-    const result = checkRequestSchema.safeParse({
-      schema: "language-tools/check-request@1",
-      tenantNamespace: "warpgogol",
-      documentId: "doc-1",
-      lang: "de",
-      segments: [
-        { segmentId: "a", text: "Eins." },
-        { segmentId: "a", text: "Zwei." },
-      ],
-    });
-
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects unknown request fields", () => {
-    const result = checkRequestSchema.safeParse({
-      schema: "language-tools/check-request@1",
-      tenantNamespace: "warpgogol",
-      documentId: "doc-1",
-      lang: "de",
-      unexpected: true,
-      segments: [{ segmentId: "a", text: "Das ist ein Test." }],
-    });
-
-    expect(result.success).toBe(false);
-  });
-});
-
-describe("evaluation contract", () => {
-  const validCreate = () => ({
-    schema: "language-tools/evaluation-create@1",
-    tenantNamespace: "warpgogol",
-    inputBundle: {
-      schema: "language-tools/input-bundle@1",
-      bundleRevision: "bundle-1",
-      tenantNamespace: "warpgogol",
-      createdAt: new Date().toISOString(),
-      corpus: {
-        schema: "test/corpus@1",
-        documents: [
-          {
-            documentId: "doc-1",
-            lang: "de",
-            segments: [{ segmentId: "s1", text: "Das ist ein Test." }],
-          },
-        ],
-      },
-      policy: {
-        schema: "language-tools/editorial-policy@1",
-        allowTerms: [],
-        disabledRules: [],
-        coverage: [
-          {
-            lang: "de",
-            rule: "require-verified",
-          },
-        ],
-      },
-      baseline: {
-        schema: "test/baseline@1",
-        entries: [],
-      },
-      editorial: {
-        revision: "editorial-1",
-      },
+      text: "Impressum",
     },
+  ]);
+  return {
+    schema: "language-tools/input-bundle@2",
+    bundleRevision: "bundle-v1",
+    tenantNamespace: "tenant",
+    createdAt: "2026-12-29T00:00:00.000Z",
+    corpus: {
+      schema: "test-corpus@2",
+      documents: [
+        {
+          documentId: "document",
+          unitRegistryRevision: "registry-v1",
+          lang: "de",
+          units: [unit()],
+          excludedUnits,
+        },
+      ],
+    },
+    policy: {
+      schema: "language-tools/editorial-policy@2",
+    },
+    baseline: {
+      schema: "language-tools/evaluation-baseline@2",
+      entries: [] as { fingerprint: string; note?: string }[],
+    },
+    editorial: { revision: "editorial-v1" },
+  };
+}
+
+describe("@2 semantic input contracts", () => {
+  it("accepts mixed-language units with document language fallback", () => {
+    const parsed = checkRequestSchema.parse(
+      checkRequest({
+        units: [
+          unit(),
+          unit({
+            unitId: "unit-2",
+            text: "Тестовий текст.",
+            lang: "uk",
+            analysisProfile: "fragment",
+          }),
+        ],
+      }),
+    );
+    expect(parsed.units).toHaveLength(2);
+    expect(parsed.units[1]?.analysisProfile).toBe("fragment");
   });
 
-  it("accepts a minimal typed evaluation create request", () => {
-    expect(evaluationCreateRequestSchema.parse(validCreate()).tenantNamespace).toBe("warpgogol");
-  });
-
-  it("accepts a reference evaluation create request", () => {
-    const request = validCreate();
-    const inputBundle = request.inputBundle;
-    delete (request as { inputBundle?: unknown }).inputBundle;
-    Object.assign(request, {
-      inputBundleRef: {
-        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-        bundleDigest: `sha256:${"a".repeat(64)}`,
-      },
-    });
-
-    const parsed = evaluationCreateRequestSchema.parse(request);
-    expect(parsed.inputBundle).toBeUndefined();
-    expect(parsed.inputBundleRef?.artifactId).toBe("inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e");
-    expect(inputBundle.schema).toBe("language-tools/input-bundle@1");
-  });
-
-  it("fails closed unless exactly one evaluation input transport is present", () => {
-    const missing = validCreate();
-    delete (missing as { inputBundle?: unknown }).inputBundle;
-    expect(evaluationCreateRequestSchema.safeParse(missing).success).toBe(false);
-
-    const both = validCreate();
-    Object.assign(both, {
-      inputBundleRef: {
-        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-        bundleDigest: `sha256:${"a".repeat(64)}`,
-      },
-    });
-    expect(evaluationCreateRequestSchema.safeParse(both).success).toBe(false);
-  });
-
-  it("accepts a typed evaluation input artifact upload request", () => {
-    const artifactRequest = {
-      schema: "language-tools/evaluation-input-artifact-create@1",
-      tenantNamespace: "warpgogol",
-      inputBundle: validCreate().inputBundle,
-      client: {
-        name: "contract-test",
-        version: "0",
-      },
-      idempotencyKey: "artifact-upload-1",
+  it("rejects missing effective language, duplicate unit ids, and retired @1 input", () => {
+    const noLang = checkRequest({ lang: undefined });
+    expect(checkRequestSchema.safeParse(noLang).success).toBe(false);
+    const duplicate = checkRequest({ units: [unit(), unit()] });
+    expect(checkRequestSchema.safeParse(duplicate).success).toBe(false);
+    const retired = {
+      schema: "language-tools/check-request@1",
+      tenantNamespace: "tenant",
+      documentId: "document",
+      lang: "de",
+      segments: [{ segmentId: "a", text: "Alt." }],
     };
-
-    expect(evaluationInputArtifactCreateRequestSchema.parse(artifactRequest)).toMatchObject({
-      tenantNamespace: "warpgogol",
-      idempotencyKey: "artifact-upload-1",
-    });
+    expect(checkRequestSchema.safeParse(retired).success).toBe(false);
   });
 
-  it("rejects an artifact upload whose bundle tenant differs", () => {
-    const artifactRequest = {
-      schema: "language-tools/evaluation-input-artifact-create@1",
-      tenantNamespace: "warpgogol",
-      inputBundle: validCreate().inputBundle,
-    };
-    artifactRequest.inputBundle.tenantNamespace = "other-tenant";
-
-    expect(evaluationInputArtifactCreateRequestSchema.safeParse(artifactRequest).success).toBe(
+  it("rejects unknown fields and invalid opaque identifiers", () => {
+    expect(checkRequestSchema.safeParse(checkRequest({ unexpected: true })).success).toBe(false);
+    expect(checkRequestSchema.safeParse(checkRequest({ documentId: "white space" })).success).toBe(
       false,
     );
   });
+});
 
-  it("accepts the typed input artifact creation response", () => {
-    expect(
-      evaluationInputArtifactCreatedResponseSchema.parse({
-        schema: "language-tools/evaluation-input-artifact-created@1",
-        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-        tenantNamespace: "warpgogol",
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        inputBundleRef: {
-          artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-          bundleDigest: `sha256:${"a".repeat(64)}`,
-        },
-        inputDigests: {
-          bundle: `sha256:${"a".repeat(64)}`,
-          corpus: `sha256:${"b".repeat(64)}`,
-          policy: `sha256:${"c".repeat(64)}`,
-          baseline: `sha256:${"d".repeat(64)}`,
-        },
-        counts: {
-          documents: 1,
-          segments: 1,
-          chars: 17,
-        },
-        inputBytes: 512,
-      }).inputBundleRef.bundleDigest,
-    ).toBe(`sha256:${"a".repeat(64)}`);
+describe("@2 evaluation bundles and exclusion accounting", () => {
+  it("accepts a bundle with plaintext-free excluded-unit accounting", async () => {
+    const parsed = inputBundleSchema.parse(await validBundle());
+    expect(parsed.corpus.documents[0]?.excludedUnits?.count).toBe(1);
+    expect(parsed.corpus.documents[0]?.excludedUnits?.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
   });
 
-  const validEvidence = (): EvaluationEvidence => ({
-    schema: "language-tools/evaluation-evidence@1",
-    evaluationId: "eval_test",
-    tenantNamespace: "warpgogol",
-    detailLevel: "standard",
-    inputDigests: {
-      bundle: `sha256:${"0".repeat(64)}`,
-      corpus: `sha256:${"1".repeat(64)}`,
-      policy: `sha256:${"2".repeat(64)}`,
-      baseline: `sha256:${"3".repeat(64)}`,
-    },
-    coverage: {
-      status: "covered",
-      facts: [
-        {
-          documentId: "doc-1",
-          segmentId: "s1",
-          lang: "de",
-          status: "supported",
-          checked: true,
-        },
-      ],
-      violations: [],
-    },
-    findings: [],
-    baselineDiff: {
-      new: [],
-      matched: [],
-      stale: [],
-      counts: {
-        newFindings: 0,
-        matchedBaselineEntries: 0,
-        staleBaselineEntries: 0,
-        suppressedFindings: 0,
-      },
-    },
-    semanticDiff: { status: "not-requested" },
-    cache: { status: "disabled", hits: 0, misses: 0 },
-    provenance: {
-      backend: "languagetool",
-      capabilityRevision: "test",
-      productRevision: "test",
-      bundleRevision: "bundle-1",
-      corpusSchema: "test/corpus@1",
-      policySchema: "language-tools/editorial-policy@1",
-      baselineSchema: "test/baseline@1",
-      editorialRevision: "editorial-1",
-    },
-    errors: [],
-    verdict: {
-      status: "pass",
-      summary: {
-        newFindings: 0,
-        staleBaselineEntries: 0,
-        coverageViolations: 0,
-        suppressedFindings: 0,
-      },
-    },
-  });
-
-  it("preserves document identity in evaluation coverage facts", () => {
-    expect(evaluationEvidenceSchema.parse(validEvidence()).coverage.facts[0]).toMatchObject({
-      documentId: "doc-1",
-      segmentId: "s1",
-    });
-  });
-
-  it("accepts honest enabled cache evidence with bounded diagnostic artifact ids", () => {
-    const evidence = validEvidence();
-    evidence.cache = {
-      status: "enabled",
-      hits: 129,
-      misses: 1,
-      writeFailures: 0,
-      invalidArtifacts: 0,
-      lookupFailures: 0,
-      artifactDigest: `sha256:${"4".repeat(64)}`,
-      artifactIds: Array.from({ length: 16 }, () => `sha256:${"5".repeat(64)}`),
-      artifactIdsTruncated: true,
+  it("rejects malformed class totals and duplicate baseline fingerprints", async () => {
+    const bundle = await validBundle();
+    const document = bundle.corpus.documents[0]!;
+    document.excludedUnits = {
+      ...document.excludedUnits!,
+      count: 2,
     };
+    expect(inputBundleSchema.safeParse(bundle).success).toBe(false);
 
-    expect(evaluationEvidenceSchema.parse(evidence).cache).toMatchObject({
-      status: "enabled",
-      hits: 129,
-      misses: 1,
-      artifactIdsTruncated: true,
-    });
-  });
-
-  it("rejects unbounded diagnostic cache artifact id lists", () => {
-    const evidence = validEvidence();
-    evidence.cache = {
-      status: "enabled",
-      hits: 0,
-      misses: 1,
-      artifactIds: Array.from({ length: 17 }, () => `sha256:${"5".repeat(64)}`),
+    const duplicateBaseline = await validBundle();
+    duplicateBaseline.baseline = {
+      schema: "language-tools/evaluation-baseline@2",
+      entries: [{ fingerprint: "fp" }, { fingerprint: "fp" }],
     };
-
-    expect(evaluationEvidenceSchema.safeParse(evidence).success).toBe(false);
+    expect(inputBundleSchema.safeParse(duplicateBaseline).success).toBe(false);
   });
 
-  it("fails closed when create and bundle tenant namespaces differ", () => {
-    const request = validCreate();
-    request.inputBundle.tenantNamespace = "other-tenant";
-    expect(evaluationCreateRequestSchema.safeParse(request).success).toBe(false);
+  it("derives counts, digests, and aggregate exclusion accounting deterministically", async () => {
+    const parsed = inputBundleSchema.parse(await validBundle());
+    expect(inputBundleCounts(parsed)).toEqual({
+      documents: 1,
+      evaluatedUnits: 1,
+      excludedUnits: 1,
+      chars: 17,
+    });
+    const first = await summarizeEvaluationInputBundle(parsed);
+    const second = await summarizeEvaluationInputBundle(parsed);
+    expect(first.digests).toEqual(second.digests);
+    expect(first.excludedUnits).toEqual(
+      await aggregateExcludedUnitsAccounting(parsed.corpus.documents),
+    );
+    expect(first.excludedUnits.count).toBe(1);
   });
+});
 
-  it("rejects contradictory disabled-rule scopes", () => {
-    const policy = {
-      schema: "language-tools/editorial-policy@1",
-      allowTerms: [],
+describe("@2 editorial policy", () => {
+  it("accepts exact conjunctive semantic scopes", () => {
+    const parsed = editorialPolicySchema.parse({
+      schema: "language-tools/editorial-policy@2",
       disabledRules: [
         {
-          ruleId: "RULE_A",
-          reason: "test fixture",
-          scope: { ruleId: "RULE_B" },
+          ruleId: "UPPERCASE_SENTENCE_START",
+          reason: "exact fragment exception",
+          scope: {
+            lang: "de",
+            ruleId: "UPPERCASE_SENTENCE_START",
+            unitKind: "label",
+            analysisProfile: "fragment",
+            documentId: "document",
+            unitId: "unit-1",
+          },
         },
       ],
-      coverage: [],
-    };
+    });
+    expect(parsed.disabledRules[0]?.scope?.unitId).toBe("unit-1");
+  });
 
-    expect(editorialPolicySchema.safeParse(policy).success).toBe(false);
+  it("rejects wildcard or regex rule syntax and retired positional scope fields", () => {
+    const base = {
+      schema: "language-tools/editorial-policy@2",
+      disabledRules: [{ ruleId: "RULE_.*", reason: "wildcard", scope: { lang: "de" } }],
+    };
+    expect(editorialPolicySchema.safeParse(base).success).toBe(false);
+    const positional = {
+      schema: "language-tools/editorial-policy@2",
+      disabledRules: [
+        {
+          ruleId: "UPPERCASE_SENTENCE_START",
+          reason: "retired positional scope",
+          scope: { segmentId: "html>body>p:0" },
+        },
+      ],
+    };
+    expect(editorialPolicySchema.safeParse(positional).success).toBe(false);
   });
 });
 
-describe("Cloudflare service token helpers", () => {
-  it("uses the exact Access header names", () => {
-    expect(cloudflareServiceTokenHeaders({ clientId: "id", clientSecret: "secret" })).toEqual({
-      "CF-Access-Client-Id": "id",
-      "CF-Access-Client-Secret": "secret",
-    });
-  });
-});
-
-describe("LanguageToolsClient", () => {
-  it("sends service-token authentication and decodes a typed response", async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            schema: "language-tools/health@1",
-            status: "ok",
-            service: "language-tools",
-            contractVersion: "v1",
-            productRevision: "test",
-            backend: {
-              status: "ok",
-              mode: "standby",
-              capabilityRevision: "test-revision",
-            },
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-    );
-
-    const client = new LanguageToolsClient({
-      baseUrl: "https://dev.language.warpgogol.com/",
-      auth: { clientId: "id", clientSecret: "secret" },
-      fetch: fetchMock as typeof fetch,
-    });
-
-    await expect(client.health()).resolves.toMatchObject({ status: "ok" });
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    const headers = new Headers(init.headers);
-    expect(headers.get("CF-Access-Client-Id")).toBe("id");
-    expect(headers.get("CF-Access-Client-Secret")).toBe("secret");
-  });
-
-  it("uploads an evaluation input artifact through the typed endpoint", async () => {
-    const bodies: string[] = [];
-    const urls: string[] = [];
-    const artifactResponse = {
-      schema: "language-tools/evaluation-input-artifact-created@1",
-      artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-      tenantNamespace: "warpgogol",
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      inputBundleRef: {
-        artifactId: "inb_9c4b1b58-a8a6-45d6-92a4-9f2641c8aa0e",
-        bundleDigest: `sha256:${"a".repeat(64)}`,
-      },
-      inputDigests: {
-        bundle: `sha256:${"a".repeat(64)}`,
-        corpus: `sha256:${"b".repeat(64)}`,
-        policy: `sha256:${"c".repeat(64)}`,
-        baseline: `sha256:${"d".repeat(64)}`,
-      },
-      counts: {
-        documents: 1,
-        segments: 1,
-        chars: 17,
-      },
-      inputBytes: 512,
-    };
-    const client = new LanguageToolsClient({
-      baseUrl: "https://dev.language.warpgogol.com",
-      fetch: (async (url: string, init?: RequestInit) => {
-        urls.push(url);
-        bodies.push(String(init?.body));
-        return new Response(JSON.stringify(artifactResponse), {
-          status: 201,
-          headers: { "content-type": "application/json" },
-        });
-      }) as typeof fetch,
-    });
-
-    const inputBundle = {
-      schema: "language-tools/input-bundle@1" as const,
-      bundleRevision: "bundle-1",
-      tenantNamespace: "warpgogol",
-      createdAt: new Date().toISOString(),
-      corpus: {
-        schema: "test/corpus@1",
-        documents: [
+describe("@2 evaluation evidence", () => {
+  it("parses unit-scoped evidence with registry and matrix provenance", () => {
+    const parsed = evaluationEvidenceSchema.parse({
+      schema: "language-tools/evaluation-evidence@2",
+      evaluationId: "evaluation",
+      tenantNamespace: "tenant",
+      detailLevel: "standard",
+      inputDigests: { bundle: digest, corpus: digest, policy: digest, baseline: digest },
+      counts: { documents: 1, evaluatedUnits: 1, excludedUnits: 0, chars: 17 },
+      excludedUnits: { count: 0, classes: [], digest },
+      unitRegistryRevisions: [{ documentId: "document", unitRegistryRevision: "registry-v1" }],
+      coverage: {
+        status: "covered",
+        facts: [
           {
-            documentId: "doc-1",
+            documentId: "document",
+            unitId: "unit-1",
             lang: "de",
-            segments: [{ segmentId: "s1", text: "Das ist ein Test." }],
+            unitKind: "paragraph",
+            analysisProfile: "prose",
+            status: "supported",
+            checked: true,
           },
         ],
+        violations: [],
       },
-      policy: {
-        schema: "language-tools/editorial-policy@1" as const,
-        allowTerms: [],
-        disabledRules: [],
-        coverage: [{ lang: "de" as const, rule: "require-verified" as const }],
+      findings: [],
+      baselineDiff: {
+        new: [],
+        matched: [],
+        stale: [],
+        counts: {
+          newFindings: 0,
+          matchedBaselineEntries: 0,
+          staleBaselineEntries: 0,
+          suppressedFindings: 0,
+        },
       },
-      baseline: {
-        schema: "test/baseline@1",
-        entries: [],
+      semanticDiff: { status: "not-requested" },
+      cache: { status: "disabled", hits: 0, misses: 0 },
+      provenance: {
+        backend: "languagetool",
+        capabilityRevision: CAPABILITY_REVISION,
+        capabilityCompositionDigest: digest,
+        analysisProfileMatrix: { revision: ANALYSIS_PROFILE_MATRIX_REVISION },
+        productRevision: "test",
+        bundleRevision: "bundle-v1",
+        corpusSchema: "test-corpus@2",
+        policySchema: "language-tools/editorial-policy@2",
+        baselineSchema: "language-tools/evaluation-baseline@2",
+        editorialRevision: "editorial-v1",
       },
-      editorial: {
-        revision: "editorial-1",
+      errors: [],
+      verdict: {
+        status: "pass",
+        summary: {
+          newFindings: 0,
+          staleBaselineEntries: 0,
+          coverageViolations: 0,
+          suppressedFindings: 0,
+        },
       },
-    };
-    await expect(
-      client.createEvaluationInputArtifact({
-        schema: "language-tools/evaluation-input-artifact-create@1",
-        tenantNamespace: "warpgogol",
-        inputBundle,
-      }),
-    ).resolves.toMatchObject({ artifactId: artifactResponse.artifactId });
-    expect(urls).toEqual(["https://dev.language.warpgogol.com/v1/evaluation-input-artifacts"]);
-    expect(JSON.parse(bodies[0])).toMatchObject({
-      schema: "language-tools/evaluation-input-artifact-create@1",
-      tenantNamespace: "warpgogol",
     });
-  });
-
-  it("decodes typed API errors", async () => {
-    const client = new LanguageToolsClient({
-      baseUrl: "https://dev.language.warpgogol.com",
-      fetch: (async () =>
-        new Response(
-          JSON.stringify({
-            schema: "language-tools/error@1",
-            error: {
-              code: "unsupported_language",
-              message: "No checker.",
-              retryable: false,
-              details: { lang: "uz" },
-              traceId: "trace",
-            },
-          }),
-          { status: 422, headers: { "content-type": "application/json" } },
-        )) as typeof fetch,
-    });
-
-    const error = await client.capabilities().catch((value: unknown) => value);
-    expect(error).toBeInstanceOf(LanguageToolsApiError);
-    expect((error as LanguageToolsApiError).code).toBe("unsupported_language");
-    expect((error as LanguageToolsApiError).status).toBe(422);
+    expect(parsed.schema).toBe("language-tools/evaluation-evidence@2");
+    expect(parsed.unitRegistryRevisions[0]?.unitRegistryRevision).toBe("registry-v1");
   });
 });

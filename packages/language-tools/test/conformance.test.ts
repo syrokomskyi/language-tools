@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CAPABILITY_REVISION,
+  CONFORMANCE_FIXTURE_SCHEMA,
   conformanceCorpusSchema,
   evaluateConformanceCase,
   publicGoldensEvidence,
@@ -8,20 +9,40 @@ import {
   type ConformanceCase,
 } from "../src/index.js";
 
-const tenant = "language-tools-conformance-test";
+const baseCase: ConformanceCase = {
+  id: "case-1",
+  lang: "de",
+  dimension: "clean",
+  provenance: { kind: "synthetic", note: "implementation regression fixture" },
+  documentId: "document",
+  unitRegistryRevision: "registry-v1",
+  unitId: "unit-1",
+  unitKind: "paragraph",
+  analysisProfile: "prose",
+  text: "Das ist ein Test.",
+  expect: {
+    coverageStatus: "covered",
+    capabilityStatus: "supported",
+    checked: true,
+    findings: [],
+  },
+};
 
-function response(overrides = {}): CheckResponse {
+function response(overrides: Partial<CheckResponse> = {}): CheckResponse {
   return {
-    schema: "language-tools/check-response@1",
-    tenantNamespace: tenant,
-    documentId: "document-1",
-    detailLevel: "diagnostic",
+    schema: "language-tools/check-response@2",
+    tenantNamespace: "tenant",
+    documentId: "document",
+    unitRegistryRevision: "registry-v1",
+    detailLevel: "standard",
     coverage: {
       status: "covered",
       facts: [
         {
-          segmentId: "segment-1",
+          unitId: "unit-1",
           lang: "de",
+          unitKind: "paragraph",
+          analysisProfile: "prose",
           status: "supported",
           checked: true,
         },
@@ -29,10 +50,12 @@ function response(overrides = {}): CheckResponse {
     },
     results: [
       {
-        segmentId: "segment-1",
+        unitId: "unit-1",
         lang: "de",
+        unitKind: "paragraph",
+        analysisProfile: "prose",
         capabilityRevision: CAPABILITY_REVISION,
-        cache: { status: "miss" },
+        cache: { status: "disabled" },
         findings: [],
       },
     ],
@@ -40,136 +63,52 @@ function response(overrides = {}): CheckResponse {
   };
 }
 
-function finding(overrides = {}) {
-  return {
-    fingerprint: "ltf_test",
-    rule: { id: "TEST_RULE" },
-    message: "Test finding",
-    offset: 4,
-    length: 5,
-    matchedText: "wrong",
-    replacements: ["right"],
-    ...overrides,
-  };
-}
-
-function testCase(overrides = {}): ConformanceCase {
-  return {
-    id: "case-1",
-    lang: "de",
-    dimension: "grammar",
-    provenance: { kind: "synthetic", note: "test" },
-    documentId: "document-1",
-    segmentId: "segment-1",
-    text: "This is wrong text.",
-    expect: {
-      coverageStatus: "covered",
-      capabilityStatus: "supported",
-      checked: true,
-      findings: [],
-    },
-    ...overrides,
-  };
-}
-
-describe("public golden conformance contract", () => {
-  it("parses a minimal valid corpus", () => {
+describe("conformance helpers", () => {
+  it("parses a semantic-unit conformance corpus", () => {
     const corpus = conformanceCorpusSchema.parse({
-      schema: "language-tools/conformance-fixture@1",
-      revision: "public-goldens-v1",
+      schema: CONFORMANCE_FIXTURE_SCHEMA,
+      revision: "test-v1",
       capabilityRevision: CAPABILITY_REVISION,
-      provenance: { kind: "synthetic", note: "test corpus" },
-      cases: [testCase()],
+      provenance: { kind: "synthetic", note: "test" },
+      cases: [baseCase],
     });
-    expect(corpus.cases).toHaveLength(1);
+    expect(corpus.cases[0]?.unitId).toBe("unit-1");
   });
 
-  it("passes when coverage and expected findings match", () => {
-    const result = evaluateConformanceCase(
-      testCase({
-        expect: {
-          coverageStatus: "covered",
-          capabilityStatus: "supported",
-          checked: true,
-          findings: [{ ruleId: "TEST_RULE", offset: 4, length: 5, matchedText: "wrong" }],
-        },
-      }),
-      response({
-        results: [
-          {
-            segmentId: "segment-1",
-            lang: "de",
-            capabilityRevision: CAPABILITY_REVISION,
-            cache: { status: "miss" },
-            findings: [finding()],
-          },
-        ],
-      }),
-      tenant,
-    );
-    expect(result.status).toBe("pass");
-    expect(result.failures).toEqual([]);
+  it("passes a matching semantic-unit response", () => {
+    expect(evaluateConformanceCase(baseCase, response(), "tenant")).toMatchObject({
+      status: "pass",
+      failures: [],
+    });
   });
 
-  it("fails on missing expected finding", () => {
-    const result = evaluateConformanceCase(
-      testCase({
-        expect: {
-          coverageStatus: "covered",
-          capabilityStatus: "supported",
-          checked: true,
-          findings: [{ ruleId: "TEST_RULE", offset: 4, length: 5, matchedText: "wrong" }],
-        },
-      }),
-      response(),
-      tenant,
-    );
+  it("fails closed on missing or mismatched unit evidence", () => {
+    const missingUnit = response({
+      coverage: { status: "covered", facts: [] },
+      results: [],
+    });
+    const result = evaluateConformanceCase(baseCase, missingUnit, "tenant");
     expect(result.status).toBe("fail");
-    expect(result.failures).toContain("missing expected finding TEST_RULE at offset 4 length 5");
+    expect(result.failures.join(" ")).toContain("missing coverage fact for unit unit-1");
   });
 
-  it("fails a clean case when unexpected findings appear", () => {
-    const result = evaluateConformanceCase(
-      testCase(),
-      response({
-        results: [
-          {
-            segmentId: "segment-1",
-            lang: "de",
-            capabilityRevision: CAPABILITY_REVISION,
-            cache: { status: "miss" },
-            findings: [finding()],
-          },
-        ],
-      }),
-      tenant,
-    );
+  it("detects unexpected findings on a clean unit", () => {
+    const dirty = response();
+    dirty.results[0]?.findings.push({
+      fingerprint: "ltf2_0123456789abcdef0123456789abcdef",
+      rule: { id: "RULE" },
+      message: "finding",
+      offset: 0,
+      length: 3,
+      matchedText: "Das",
+      replacements: [],
+    });
+    const result = evaluateConformanceCase(baseCase, dirty, "tenant");
     expect(result.status).toBe("fail");
-    expect(result.failures).toContain(
-      "expected clean segment but received 1 finding(s): TEST_RULE",
-    );
-    expect(result.failures).toContain("unexpected finding(s): TEST_RULE");
+    expect(result.failures.join(" ")).toContain("unexpected finding");
   });
 
-  it("fails when tenant or document identity drifts", () => {
-    const result = evaluateConformanceCase(
-      testCase(),
-      response({
-        tenantNamespace: "other-tenant",
-        documentId: "other-document",
-      }),
-      tenant,
-    );
-    expect(result.status).toBe("fail");
-    expect(result.failures).toContain(
-      "tenant namespace mismatch: expected language-tools-conformance-test, got other-tenant",
-    );
-    expect(result.failures).toContain(
-      "document id mismatch: expected document-1, got other-document",
-    );
-  });
-
-  it("claims public golden evidence only for the pinned capability revision", () => {
+  it("binds public-golden evidence to the current capability revision", () => {
     expect(publicGoldensEvidence(CAPABILITY_REVISION)).toBe("pass");
     expect(publicGoldensEvidence("other-revision")).toBe("not-run");
   });

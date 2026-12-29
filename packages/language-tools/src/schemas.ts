@@ -15,21 +15,45 @@ export const tenantNamespaceSchema = z
   .max(128)
   .regex(/^[a-z0-9][a-z0-9._-]*$/, "tenantNamespace must be lowercase opaque id");
 
-export const opaqueIdSchema = z.string().min(1).max(256);
+export const opaqueIdSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(
+    /^[^\s\x00-\x1F\x7F]+$/u,
+    "opaque identifiers must not contain ASCII control characters or whitespace",
+  );
 
 export const sha256DigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
-export const segmentKindSchema = z
+export const typedMetadataSchema = z
   .string()
   .min(1)
   .max(64)
-  .regex(/^[a-z0-9][a-z0-9._-]*$/, "segment kind must be lowercase typed metadata");
+  .regex(/^[a-z0-9][a-z0-9._-]*$/, "typed metadata must be lowercase typed metadata");
 
-export const checkSegmentSchema = z.strictObject({
-  segmentId: opaqueIdSchema,
+export const unitKindSchema = typedMetadataSchema;
+export const exclusionClassSchema = typedMetadataSchema;
+export const unitRegistryRevisionSchema = opaqueIdSchema;
+
+export const analysisProfileSchema = z.enum(["prose", "fragment"]);
+
+export const exactRuleIdSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(
+    /^[^\s\x00-\x1F\x7F*\\\[\]\(\)\{\}\^\$\+\?\|]+$/u,
+    "rule identifiers must be exact backend identifiers, not wildcard or regex syntax",
+  );
+
+// @ai-invariant[INV-semantic-input-01]: Semantic evaluation input is strict, fail-closed, unit-identified, profile-explicit, and plaintext-free for excluded inventory. (checked-by: test:packages/language-tools/test/schemas.test.ts)
+export const semanticTextUnitSchema = z.strictObject({
+  unitId: opaqueIdSchema,
   text: z.string().min(1),
   lang: languageCodeSchema.optional(),
-  kind: segmentKindSchema.optional(),
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   locator: z
     .strictObject({
       label: z.string().min(1).max(256).optional(),
@@ -37,40 +61,86 @@ export const checkSegmentSchema = z.strictObject({
     .optional(),
 });
 
-export const checkRequestSchema = z
+export const excludedUnitClassAccountingSchema = z.strictObject({
+  exclusionClass: exclusionClassSchema,
+  count: z.number().int().positive(),
+  digest: sha256DigestSchema,
+});
+
+export const excludedUnitsAccountingSchema = z
   .strictObject({
-    schema: z.literal("language-tools/check-request@1"),
-    tenantNamespace: tenantNamespaceSchema,
-    documentId: opaqueIdSchema,
-    lang: languageCodeSchema.optional(),
-    detailLevel: detailLevelSchema.optional(),
-    profile: z.literal("proofread").optional(),
-    segments: z.array(checkSegmentSchema).min(1),
+    count: z.number().int().positive(),
+    digest: sha256DigestSchema,
+    classes: z.array(excludedUnitClassAccountingSchema).min(1).max(64),
   })
   .superRefine((value, ctx) => {
-    const seenSegmentIds = new Set<string>();
-    value.segments.forEach((segment, index) => {
-      if (seenSegmentIds.has(segment.segmentId)) {
+    const seenClasses = new Set<string>();
+    let classCountTotal = 0;
+    value.classes.forEach((entry, index) => {
+      if (seenClasses.has(entry.exclusionClass)) {
         ctx.addIssue({
           code: "custom",
-          path: ["segments", index, "segmentId"],
-          message: "segmentId must be unique within a document",
+          path: ["classes", index, "exclusionClass"],
+          message: "excludedUnits classes must contain at most one entry per exclusionClass",
         });
       }
-      seenSegmentIds.add(segment.segmentId);
-      if (!segment.lang && !value.lang) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["segments", index, "lang"],
-          message: "segment language is required when document lang is absent",
-        });
-      }
+      seenClasses.add(entry.exclusionClass);
+      classCountTotal += entry.count;
     });
+    if (classCountTotal !== value.count) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["count"],
+        message: "excludedUnits count must equal the sum of class counts",
+      });
+    }
+  });
+
+function validateUnits(args: {
+  units: readonly z.infer<typeof semanticTextUnitSchema>[];
+  documentLang: string | undefined;
+  path: readonly (string | number)[];
+  ctx: z.RefinementCtx;
+}): void {
+  const seenUnitIds = new Set<string>();
+  args.units.forEach((unit, index) => {
+    if (seenUnitIds.has(unit.unitId)) {
+      args.ctx.addIssue({
+        code: "custom",
+        path: [...args.path, index, "unitId"],
+        message: "unitId must be unique within a document",
+      });
+    }
+    seenUnitIds.add(unit.unitId);
+    if (!unit.lang && !args.documentLang) {
+      args.ctx.addIssue({
+        code: "custom",
+        path: [...args.path, index, "lang"],
+        message: "unit language is required when document lang is absent",
+      });
+    }
+  });
+}
+
+export const checkRequestSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/check-request@2"),
+    tenantNamespace: tenantNamespaceSchema,
+    documentId: opaqueIdSchema,
+    unitRegistryRevision: unitRegistryRevisionSchema,
+    lang: languageCodeSchema.optional(),
+    detailLevel: detailLevelSchema.optional(),
+    units: z.array(semanticTextUnitSchema).min(1),
+  })
+  .superRefine((value, ctx) => {
+    validateUnits({ units: value.units, documentLang: value.lang, path: ["units"], ctx });
   });
 
 export const coverageFactSchema = z.object({
-  segmentId: opaqueIdSchema,
+  unitId: opaqueIdSchema,
   lang: languageCodeSchema,
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   status: languageStatusSchema,
   checked: z.boolean(),
   reason: z.string().optional(),
@@ -108,8 +178,10 @@ export const cacheMetadataSchema = z.object({
 });
 
 export const checkResultSchema = z.object({
-  segmentId: opaqueIdSchema,
+  unitId: opaqueIdSchema,
   lang: languageCodeSchema,
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   capabilityRevision: z.string(),
   cache: cacheMetadataSchema,
   findings: z.array(findingSchema),
@@ -132,9 +204,10 @@ export const checkResultSchema = z.object({
 });
 
 export const checkResponseSchema = z.object({
-  schema: z.literal("language-tools/check-response@1"),
+  schema: z.literal("language-tools/check-response@2"),
   tenantNamespace: tenantNamespaceSchema,
   documentId: opaqueIdSchema,
+  unitRegistryRevision: unitRegistryRevisionSchema,
   detailLevel: detailLevelSchema,
   coverage: coverageSchema,
   results: z.array(checkResultSchema),
@@ -144,7 +217,7 @@ export const healthResponseSchema = z.object({
   schema: z.literal("language-tools/health@1"),
   status: z.enum(["ok", "degraded", "error"]),
   service: z.literal("language-tools"),
-  contractVersion: z.literal("v1"),
+  contractVersion: z.literal("v2"),
   productRevision: z.string(),
   backend: z.object({
     status: z.enum(["ok", "degraded", "error"]),
@@ -177,7 +250,7 @@ export const capabilityLanguageSchema = z.object({
 });
 
 export const capabilitiesResponseSchema = z.object({
-  schema: z.literal("language-tools/capabilities@1"),
+  schema: z.literal("language-tools/capabilities@2"),
   generatedAt: z.string(),
   capabilityRevision: z.string(),
   capabilityComposition: z.strictObject({
@@ -219,21 +292,38 @@ export const capabilitiesResponseSchema = z.object({
   languages: z.array(capabilityLanguageSchema),
 });
 
-export const evaluationDocumentSchema = z.strictObject({
-  documentId: opaqueIdSchema,
-  lang: languageCodeSchema.optional(),
-  segments: z.array(checkSegmentSchema).min(1),
-});
+export const evaluationDocumentSchema = z
+  .strictObject({
+    documentId: opaqueIdSchema,
+    unitRegistryRevision: unitRegistryRevisionSchema,
+    lang: languageCodeSchema.optional(),
+    units: z.array(semanticTextUnitSchema),
+    excludedUnits: excludedUnitsAccountingSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    validateUnits({ units: value.units, documentLang: value.lang, path: ["units"], ctx });
+    if (value.units.length === 0 && !value.excludedUnits) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["units"],
+        message:
+          "an evaluation document must contain evaluated units or positive excludedUnits accounting",
+      });
+    }
+  });
 
 export const editorialPolicyScopeSchema = z.strictObject({
   lang: languageCodeSchema.optional(),
-  ruleId: z.string().min(1).max(256).optional(),
-  segmentKind: segmentKindSchema.optional(),
-  documentGlob: z.string().min(1).max(512).optional(),
+  ruleId: exactRuleIdSchema.optional(),
+  unitKind: unitKindSchema.optional(),
+  analysisProfile: analysisProfileSchema.optional(),
+  documentId: opaqueIdSchema.optional(),
+  unitId: opaqueIdSchema.optional(),
 });
 
+// @ai-invariant[INV-unit-policy-schema-01]: Editorial-policy scopes are exact conjunctive semantic-unit fields; retired positional scopes and wildcard syntax have no meaning. (checked-by: test:packages/language-tools/test/schemas.test.ts)
 export const editorialPolicySchema = z.strictObject({
-  schema: z.literal("language-tools/editorial-policy@1"),
+  schema: z.literal("language-tools/editorial-policy@2"),
   allowTerms: z
     .array(
       z.strictObject({
@@ -246,7 +336,7 @@ export const editorialPolicySchema = z.strictObject({
   disabledRules: z
     .array(
       z.strictObject({
-        ruleId: z.string().min(1).max(256),
+        ruleId: exactRuleIdSchema,
         reason: z.string().min(1).max(1024),
         scope: editorialPolicyScopeSchema.optional(),
       }),
@@ -295,9 +385,14 @@ export const evaluationBaselineEntrySchema = z.strictObject({
   note: z.string().min(1).max(1024).optional(),
 });
 
+export const evaluationBaselineSchema = z.strictObject({
+  schema: z.literal("language-tools/evaluation-baseline@2"),
+  entries: z.array(evaluationBaselineEntrySchema).default([]),
+});
+
 export const inputBundleSchema = z
   .strictObject({
-    schema: z.literal("language-tools/input-bundle@1"),
+    schema: z.literal("language-tools/input-bundle@2"),
     bundleRevision: z.string().min(1).max(256),
     tenantNamespace: tenantNamespaceSchema,
     createdAt: z.string().datetime(),
@@ -306,10 +401,7 @@ export const inputBundleSchema = z
       documents: z.array(evaluationDocumentSchema).min(1),
     }),
     policy: editorialPolicySchema,
-    baseline: z.strictObject({
-      schema: z.string().min(1).max(256),
-      entries: z.array(evaluationBaselineEntrySchema).default([]),
-    }),
+    baseline: evaluationBaselineSchema,
     editorial: z.strictObject({
       revision: z.string().min(1).max(256),
     }),
@@ -321,7 +413,7 @@ export const inputBundleSchema = z
         ctx.addIssue({
           code: "custom",
           path: ["baseline", "entries", index, "fingerprint"],
-          message: "baseline fingerprints must be unique in v1",
+          message: "baseline fingerprints must be unique in a @2 baseline",
         });
       }
       seen.add(entry.fingerprint);
@@ -336,24 +428,6 @@ export const inputBundleSchema = z
         });
       }
       seenDocumentIds.add(document.documentId);
-      const seenSegmentIds = new Set<string>();
-      document.segments.forEach((segment, segmentIndex) => {
-        if (seenSegmentIds.has(segment.segmentId)) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["corpus", "documents", documentIndex, "segments", segmentIndex, "segmentId"],
-            message: "segmentId must be unique within a document",
-          });
-        }
-        seenSegmentIds.add(segment.segmentId);
-        if (!segment.lang && !document.lang) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["corpus", "documents", documentIndex, "segments", segmentIndex, "lang"],
-            message: "segment language is required when document lang is absent",
-          });
-        }
-      });
     });
   });
 
@@ -369,7 +443,7 @@ export const evaluationInputBundleReferenceSchema = z.strictObject({
 
 export const evaluationInputArtifactCreateRequestSchema = z
   .strictObject({
-    schema: z.literal("language-tools/evaluation-input-artifact-create@1"),
+    schema: z.literal("language-tools/evaluation-input-artifact-create@2"),
     tenantNamespace: tenantNamespaceSchema,
     inputBundle: inputBundleSchema,
     client: evaluationClientMetadataSchema.optional(),
@@ -386,7 +460,7 @@ export const evaluationInputArtifactCreateRequestSchema = z
   });
 
 export const evaluationInputArtifactCreatedResponseSchema = z.object({
-  schema: z.literal("language-tools/evaluation-input-artifact-created@1"),
+  schema: z.literal("language-tools/evaluation-input-artifact-created@2"),
   artifactId: z.string().min(1),
   tenantNamespace: tenantNamespaceSchema,
   createdAt: z.string(),
@@ -400,15 +474,16 @@ export const evaluationInputArtifactCreatedResponseSchema = z.object({
   }),
   counts: z.object({
     documents: z.number().int().positive(),
-    segments: z.number().int().positive(),
-    chars: z.number().int().positive(),
+    evaluatedUnits: z.number().int().nonnegative(),
+    excludedUnits: z.number().int().nonnegative(),
+    chars: z.number().int().nonnegative(),
   }),
   inputBytes: z.number().int().positive(),
 });
 
 export const evaluationCreateRequestSchema = z
   .strictObject({
-    schema: z.literal("language-tools/evaluation-create@1"),
+    schema: z.literal("language-tools/evaluation-create@2"),
     tenantNamespace: tenantNamespaceSchema,
     detailLevel: detailLevelSchema.optional(),
     inputBundle: inputBundleSchema.optional(),
@@ -444,7 +519,7 @@ export const evaluationStatusSchema = z.enum([
 ]);
 
 export const evaluationCreatedResponseSchema = z.object({
-  schema: z.literal("language-tools/evaluation-created@1"),
+  schema: z.literal("language-tools/evaluation-created@2"),
   evaluationId: z.string().min(1),
   status: evaluationStatusSchema,
   statusUrl: z.string().min(1),
@@ -455,17 +530,21 @@ export const evaluationCreatedResponseSchema = z.object({
 
 export const evaluationCoverageFactSchema = z.object({
   documentId: opaqueIdSchema,
-  segmentId: opaqueIdSchema,
+  unitId: opaqueIdSchema,
   lang: languageCodeSchema,
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   status: languageStatusSchema,
   checked: z.boolean(),
   reason: z.string().optional(),
 });
 
 export const evaluationCoverageViolationSchema = z.object({
-  segmentId: opaqueIdSchema,
   documentId: opaqueIdSchema,
+  unitId: opaqueIdSchema,
   lang: languageCodeSchema,
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   coverageRule: z.enum([
     "require-verified",
     "allow-spell-only",
@@ -479,14 +558,32 @@ export const evaluationCoverageViolationSchema = z.object({
 
 export const evaluationFindingSchema = z.object({
   documentId: opaqueIdSchema,
-  segmentId: opaqueIdSchema,
+  unitId: opaqueIdSchema,
   lang: languageCodeSchema,
-  kind: segmentKindSchema.optional(),
+  unitKind: unitKindSchema,
+  analysisProfile: analysisProfileSchema,
   finding: findingSchema,
 });
 
+export const aggregateExclusionClassSchema = z.strictObject({
+  exclusionClass: exclusionClassSchema,
+  count: z.number().int().positive(),
+});
+
+export const aggregateExcludedUnitsAccountingSchema = z.strictObject({
+  count: z.number().int().nonnegative(),
+  classes: z.array(aggregateExclusionClassSchema).max(64),
+  digest: sha256DigestSchema,
+});
+
+export const unitRegistryRevisionProvenanceSchema = z.strictObject({
+  documentId: opaqueIdSchema,
+  unitRegistryRevision: unitRegistryRevisionSchema,
+});
+
+// @ai-invariant[INV-unit-evidence-01]: Evaluation evidence identifies evaluated inventory by semantic unitId, carries producer registry provenance, and reconciles evaluated units with plaintext-free exclusion accounting. (checked-by: test:packages/worker/test/evaluation-engine.test.ts)
 export const evaluationEvidenceSchema = z.object({
-  schema: z.literal("language-tools/evaluation-evidence@1"),
+  schema: z.literal("language-tools/evaluation-evidence@2"),
   evaluationId: z.string().min(1),
   tenantNamespace: tenantNamespaceSchema,
   detailLevel: detailLevelSchema,
@@ -496,6 +593,14 @@ export const evaluationEvidenceSchema = z.object({
     policy: sha256DigestSchema,
     baseline: sha256DigestSchema,
   }),
+  counts: z.object({
+    documents: z.number().int().positive(),
+    evaluatedUnits: z.number().int().nonnegative(),
+    excludedUnits: z.number().int().nonnegative(),
+    chars: z.number().int().nonnegative(),
+  }),
+  excludedUnits: aggregateExcludedUnitsAccountingSchema,
+  unitRegistryRevisions: z.array(unitRegistryRevisionProvenanceSchema).min(1),
   coverage: z.object({
     status: z.enum(["covered", "partially-covered", "uncovered"]),
     facts: z.array(evaluationCoverageFactSchema),
@@ -534,6 +639,9 @@ export const evaluationEvidenceSchema = z.object({
     backend: z.literal("languagetool"),
     capabilityRevision: z.string(),
     capabilityCompositionDigest: sha256DigestSchema.optional(),
+    analysisProfileMatrix: z.strictObject({
+      revision: z.string().min(1).max(128),
+    }),
     productRevision: z.string(),
     bundleRevision: z.string(),
     corpusSchema: z.string(),
@@ -560,7 +668,7 @@ export const evaluationEvidenceSchema = z.object({
 });
 
 export const evaluationResultResponseSchema = z.object({
-  schema: z.literal("language-tools/evaluation-result@1"),
+  schema: z.literal("language-tools/evaluation-result@2"),
   evaluationId: z.string().min(1),
   tenantNamespace: tenantNamespaceSchema,
   status: evaluationStatusSchema,
@@ -605,7 +713,10 @@ export const apiErrorSchema = z.object({
 
 export type DetailLevel = z.infer<typeof detailLevelSchema>;
 export type LanguageStatus = z.infer<typeof languageStatusSchema>;
-export type CheckSegment = z.infer<typeof checkSegmentSchema>;
+export type AnalysisProfile = z.infer<typeof analysisProfileSchema>;
+export type SemanticTextUnit = z.infer<typeof semanticTextUnitSchema>;
+export type ExcludedUnitClassAccounting = z.infer<typeof excludedUnitClassAccountingSchema>;
+export type ExcludedUnitsAccounting = z.infer<typeof excludedUnitsAccountingSchema>;
 export type CheckRequest = z.infer<typeof checkRequestSchema>;
 export type CoverageFact = z.infer<typeof coverageFactSchema>;
 export type Coverage = z.infer<typeof coverageSchema>;
@@ -617,7 +728,10 @@ export type CapabilityLanguage = z.infer<typeof capabilityLanguageSchema>;
 export type CapabilitiesResponse = z.infer<typeof capabilitiesResponseSchema>;
 export type ApiErrorBody = z.infer<typeof apiErrorSchema>;
 export type EvaluationDocument = z.infer<typeof evaluationDocumentSchema>;
+export type EditorialPolicyScope = z.infer<typeof editorialPolicyScopeSchema>;
 export type EditorialPolicy = z.infer<typeof editorialPolicySchema>;
+export type EvaluationBaselineEntry = z.infer<typeof evaluationBaselineEntrySchema>;
+export type EvaluationBaseline = z.infer<typeof evaluationBaselineSchema>;
 export type InputBundle = z.infer<typeof inputBundleSchema>;
 export type EvaluationInputBundleReference = z.infer<typeof evaluationInputBundleReferenceSchema>;
 export type EvaluationInputArtifactCreateRequest = z.infer<
@@ -631,5 +745,10 @@ export type EvaluationCreatedResponse = z.infer<typeof evaluationCreatedResponse
 export type EvaluationStatus = z.infer<typeof evaluationStatusSchema>;
 export type EvaluationCoverageFact = z.infer<typeof evaluationCoverageFactSchema>;
 export type EvaluationFinding = z.infer<typeof evaluationFindingSchema>;
+export type AggregateExclusionClass = z.infer<typeof aggregateExclusionClassSchema>;
+export type AggregateExcludedUnitsAccounting = z.infer<
+  typeof aggregateExcludedUnitsAccountingSchema
+>;
+export type UnitRegistryRevisionProvenance = z.infer<typeof unitRegistryRevisionProvenanceSchema>;
 export type EvaluationEvidence = z.infer<typeof evaluationEvidenceSchema>;
 export type EvaluationResultResponse = z.infer<typeof evaluationResultResponseSchema>;

@@ -22,24 +22,31 @@ export async function sha256Hex(value: string | Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// @ai-invariant[INV-finding-identity-01]: Finding fingerprints are language-tools/finding@2 canonicalizations of semantic unit identity, effective language, profile, matrix revision, exact span, rule, tenant, and matched-text digest — never locator or positional identity. (checked-by: test:packages/language-tools/test/crypto.test.ts)
 export async function computeFindingFingerprint(parts: {
   tenantScope: string;
   documentId: string;
-  segmentId: string;
+  unitId: string;
+  effectiveLang: string;
+  analysisProfile: string;
+  matrixRevision: string;
   offsetStart: number;
   offsetEnd: number;
   ruleId: string;
   matchedTextHash: string;
 }): Promise<string> {
   const canonical = [
-    "language-tools/finding@1",
+    "language-tools/finding@2",
     parts.tenantScope,
     parts.documentId,
-    parts.segmentId,
+    parts.unitId,
+    parts.effectiveLang,
+    parts.analysisProfile,
+    parts.matrixRevision,
     String(parts.offsetStart),
     String(parts.offsetEnd),
     parts.ruleId,
     parts.matchedTextHash,
   ].join("\u001f");
-  return `ltf_${(await sha256Hex(canonical)).slice(0, 32)}`;
+  return `ltf2_${(await sha256Hex(canonical)).slice(0, 32)}`;
 }

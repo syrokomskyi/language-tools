@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CAPABILITY_REVISION } from "./constants.js";
 import { languageStatusSchema, type CheckResponse } from "./schemas.js";
 
-export const CONFORMANCE_FIXTURE_SCHEMA = "language-tools/conformance-fixture@1";
+export const CONFORMANCE_FIXTURE_SCHEMA = "language-tools/conformance-fixture@2";
 export const CONFORMANCE_REPORT_SCHEMA = "language-tools/conformance-report@1";
 export const CONFORMANCE_DIMENSIONS = [
   "spelling",
@@ -39,7 +39,10 @@ const conformanceCaseSchema = z.strictObject({
   dimension: z.enum(CONFORMANCE_DIMENSIONS),
   provenance: conformanceProvenanceSchema,
   documentId: z.string().min(1).max(256),
-  segmentId: z.string().min(1).max(256),
+  unitRegistryRevision: z.string().min(1).max(256),
+  unitId: z.string().min(1).max(256),
+  unitKind: z.string().min(1).max(64),
+  analysisProfile: z.enum(["prose", "fragment"]),
   text: z.string().min(1),
   expect: conformanceExpectationSchema,
 });
@@ -92,15 +95,20 @@ export function evaluateConformanceCase(
       `document id mismatch: expected ${testCase.documentId}, got ${response.documentId}`,
     );
   }
+  if (response.unitRegistryRevision !== testCase.unitRegistryRevision) {
+    failures.push(
+      `unit registry revision mismatch: expected ${testCase.unitRegistryRevision}, got ${response.unitRegistryRevision}`,
+    );
+  }
   if (response.coverage.status !== testCase.expect.coverageStatus) {
     failures.push(
       `coverage status mismatch: expected ${testCase.expect.coverageStatus}, got ${response.coverage.status}`,
     );
   }
 
-  const fact = response.coverage.facts.find((entry) => entry.segmentId === testCase.segmentId);
+  const fact = response.coverage.facts.find((entry) => entry.unitId === testCase.unitId);
   if (!fact) {
-    failures.push(`missing coverage fact for segment ${testCase.segmentId}`);
+    failures.push(`missing coverage fact for unit ${testCase.unitId}`);
   } else {
     if (fact.lang !== testCase.lang) {
       failures.push(`coverage language mismatch: expected ${testCase.lang}, got ${fact.lang}`);
@@ -116,7 +124,7 @@ export function evaluateConformanceCase(
   }
 
   const actualFindings = response.results
-    .filter((result) => result.segmentId === testCase.segmentId)
+    .filter((result) => result.unitId === testCase.unitId)
     .flatMap((result) => result.findings);
 
   for (const expected of testCase.expect.findings) {
@@ -136,7 +144,7 @@ export function evaluateConformanceCase(
 
   if (testCase.expect.findings.length === 0 && actualFindings.length > 0) {
     failures.push(
-      `expected clean segment but received ${actualFindings.length} finding(s): ${actualFindings
+      `expected clean unit but received ${actualFindings.length} finding(s): ${actualFindings
         .map((finding) => finding.rule?.id ?? "<unknown>")
         .join(", ")}`,
     );

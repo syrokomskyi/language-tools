@@ -1,5 +1,5 @@
-export const CONTRACT_VERSION = "v1";
-export const CLIENT_VERSION = "0.1.0";
+export const CONTRACT_VERSION = "v2";
+export const CLIENT_VERSION = "0.2.0";
 export const LANGUAGETOOL_SERVER_VERSION = "6.8";
 export const LANGUAGETOOL_UPSTREAM_COMMIT = "e807fcde6a6506191e1470744d2345da28c26be6";
 export const BACKEND_SECURITY_OVERLAY_REVISION = "secoverlay-1";
@@ -8,15 +8,15 @@ export const BACKEND_INVENTORY_REVISION = "languagetool-backend-inventory-1";
 export const RULE_SELECTION_REVISION = "languagetool-default-rules-1";
 export const CAPABILITY_MATRIX_REVISION = "capability-matrix-1";
 export const NORMALIZATION_SEMANTICS_REVISION = "unicode-identity-1";
-export const SEGMENTATION_SEMANTICS_REVISION = "segment-atomic-1";
-export const CACHE_PARTITION_REVISION = "cache-2";
+export const UNIT_SEMANTICS_REVISION = "semantic-unit-atomic-1";
+export const CACHE_PARTITION_REVISION = "cache-3";
 export const CAPABILITY_REVISION =
-  "languagetool-6.8+e807fcde.secoverlay-1.segment-atomic-1.cache-2";
+  "languagetool-6.8+e807fcde.secoverlay-1.unit-atomic-1.matrix-1.cache-3";
 
 export const SYNC_CHECK_LIMITS = Object.freeze({
   maxPayloadBytes: 64 * 1024,
-  maxSegments: 64,
-  maxSegmentChars: 4_000,
+  maxUnits: 64,
+  maxUnitChars: 4_000,
   maxTotalChars: 32_000,
   maxReplacements: 5,
   maxMatchedTextChars: 256,
@@ -25,8 +25,8 @@ export const SYNC_CHECK_LIMITS = Object.freeze({
 export const EVALUATION_LIMITS = Object.freeze({
   maxPayloadBytes: 8 * 1024 * 1024,
   maxDocuments: 256,
-  maxSegments: 32_768,
-  maxSegmentChars: 4_000,
+  maxUnits: 32_768,
+  maxUnitChars: 4_000,
   maxTotalChars: 1_000_000,
   maxFindings: 5_000,
 });

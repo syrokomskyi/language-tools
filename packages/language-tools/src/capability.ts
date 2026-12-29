@@ -11,11 +11,12 @@ import {
   LANGUAGETOOL_UPSTREAM_COMMIT,
   NORMALIZATION_SEMANTICS_REVISION,
   RULE_SELECTION_REVISION,
-  SEGMENTATION_SEMANTICS_REVISION,
+  UNIT_SEMANTICS_REVISION,
 } from "./constants.js";
+import { ANALYSIS_PROFILE_MATRIX_REVISION } from "./analysis-profile-matrix.js";
 import { canonicalJson, sha256Hex } from "./crypto.js";
 
-export const CAPABILITY_COMPOSITION_SCHEMA = "language-tools/capability-composition@1";
+export const CAPABILITY_COMPOSITION_SCHEMA = "language-tools/capability-composition@2";
 
 const gitCommitSchema = z.string().regex(/^[a-f0-9]{40}$/);
 const sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -188,9 +189,12 @@ const analysisSchema = z.strictObject({
     semantics: z.literal("identity-no-unicode-transformation"),
     offsetUnits: z.literal("utf-16-code-units"),
   }),
-  segmentation: z.strictObject({
+  textUnits: z.strictObject({
     revision: z.string().min(1).max(128),
-    semantics: z.literal("consumer-segments-atomic-no-splitting-or-joining"),
+    semantics: z.literal("producer-semantic-units-atomic-no-splitting-or-joining"),
+  }),
+  analysisProfileMatrix: z.strictObject({
+    revision: z.string().min(1).max(128),
   }),
   capabilityMatrix: z.strictObject({
     revision: z.string().min(1).max(128),
@@ -200,9 +204,9 @@ const analysisSchema = z.strictObject({
 
 const cacheSchema = z.strictObject({
   partitionRevision: z.string().min(1).max(128),
-  segmentArtifactSchema: z.string().min(1).max(256),
-  rotationBehavior: z.literal("semantic-capability-rotation-invalidates-segment-and-pack-cache"),
-  packFormatVersioning: z.literal("pack-schema-inputs-rotate-without-segment-invalidation"),
+  unitArtifactSchema: z.string().min(1).max(256),
+  rotationBehavior: z.literal("semantic-capability-rotation-invalidates-unit-and-pack-cache"),
+  packFormatVersioning: z.literal("pack-schema-inputs-rotate-without-unit-invalidation"),
 });
 
 export const capabilityCompositionSchema = z.strictObject({
@@ -478,9 +482,12 @@ export const CAPABILITY_COMPOSITION: CapabilityComposition = {
       semantics: "identity-no-unicode-transformation",
       offsetUnits: "utf-16-code-units",
     },
-    segmentation: {
-      revision: SEGMENTATION_SEMANTICS_REVISION,
-      semantics: "consumer-segments-atomic-no-splitting-or-joining",
+    textUnits: {
+      revision: UNIT_SEMANTICS_REVISION,
+      semantics: "producer-semantic-units-atomic-no-splitting-or-joining",
+    },
+    analysisProfileMatrix: {
+      revision: ANALYSIS_PROFILE_MATRIX_REVISION,
     },
     capabilityMatrix: {
       revision: CAPABILITY_MATRIX_REVISION,
@@ -514,9 +521,9 @@ export const CAPABILITY_COMPOSITION: CapabilityComposition = {
   },
   cache: {
     partitionRevision: CACHE_PARTITION_REVISION,
-    segmentArtifactSchema: "language-tools/segment-analysis-cache@2",
-    rotationBehavior: "semantic-capability-rotation-invalidates-segment-and-pack-cache",
-    packFormatVersioning: "pack-schema-inputs-rotate-without-segment-invalidation",
+    unitArtifactSchema: "language-tools/unit-analysis-cache@1",
+    rotationBehavior: "semantic-capability-rotation-invalidates-unit-and-pack-cache",
+    packFormatVersioning: "pack-schema-inputs-rotate-without-unit-invalidation",
   },
 };
 
@@ -539,7 +546,7 @@ export async function computeCapabilityRevisionForComposition(
   composition: CapabilityComposition = CAPABILITY_COMPOSITION,
 ): Promise<string> {
   const digest = await computeCapabilityCompositionDigest(composition);
-  return `ltcap1-${digest.slice("sha256:".length)}`;
+  return `ltcap2-${digest.slice("sha256:".length)}`;
 }
 
 export function capabilityCompositionForRevision(

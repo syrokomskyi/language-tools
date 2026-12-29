@@ -1,6 +1,6 @@
 {
   "name": "@warpgogol/language-tools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Typed client and public contract schemas for Warpgogol Language Tools.",
   "license": "Apache-2.0",
   "type": "module",
