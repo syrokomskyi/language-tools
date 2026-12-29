@@ -14,7 +14,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-02
     source: rfc-ac
     ref: RFC-0001/AC-2
@@ -22,7 +22,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-03
     source: rfc-ac
     ref: RFC-0001/AC-3
@@ -30,7 +30,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-04
     source: rfc-ac
     ref: RFC-0001/AC-4
@@ -38,7 +38,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-05
     source: rfc-ac
     ref: RFC-0001/AC-5
@@ -46,7 +46,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-06
     source: rfc-ac
     ref: RFC-0001/AC-6
@@ -56,9 +56,9 @@ entries:
       - check: test:packages/worker/test/segment-analysis.test.ts
         substrate: L0
       - check: test:packages/language-tools/test/crypto.test.ts
-        substrate: L1
+        substrate: L0
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-07
     source: rfc-ac
     ref: RFC-0001/AC-7
@@ -74,7 +74,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-09
     source: rfc-ac
     ref: RFC-0001/AC-9
@@ -82,7 +82,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-semantic-input-10
     source: rfc-ac
     ref: RFC-0001/AC-10
@@ -98,7 +98,7 @@ entries:
     anchors: [INV-semantic-input-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-analysis-semantics-01
     source: rfc-ac
     ref: RFC-0002/AC-1
@@ -106,7 +106,7 @@ entries:
     anchors: [INV-analysis-matrix-01]
     oracles:
       - check: test:packages/language-tools/test/analysis-profile-matrix.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-analysis-semantics-02
     source: rfc-ac
     ref: RFC-0002/AC-2
@@ -122,7 +122,7 @@ entries:
     anchors: [INV-finding-identity-01]
     oracles:
       - check: test:packages/language-tools/test/crypto.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-analysis-semantics-04
     source: rfc-ac
     ref: RFC-0002/AC-4
@@ -130,7 +130,7 @@ entries:
     anchors: [INV-unit-policy-schema-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-analysis-semantics-05
     source: rfc-ac
     ref: RFC-0002/AC-5
@@ -162,7 +162,7 @@ entries:
     anchors: [INV-unit-policy-schema-01]
     oracles:
       - check: test:packages/language-tools/test/schemas.test.ts
-        substrate: L1
+        substrate: L0
   - id: CM-analysis-semantics-09
     source: rfc-ac
     ref: RFC-0002/AC-9
@@ -170,7 +170,7 @@ entries:
     anchors: [INV-capability-attribution-01]
     oracles:
       - check: test:packages/worker/test/capabilities.test.ts
-        substrate: L1
+        substrate: L0
 support:
   - vitest.config.ts
   - packages/worker/vite.config.ts
