@@ -1,7 +1,7 @@
 ---
 id: RFC-0002
 title: "Define analysis-profile rule treatment and unit-scoped editorial policy"
-status: accepted
+status: implemented
 kind: contract
 scope: workspace
 owners:
@@ -11,7 +11,7 @@ reviewers:
 createdAt: 2026-12-28
 updatedAt: 2026-12-29
 enhancedAt: 2026-12-28
-implementedAt:
+implementedAt: 2026-12-29
 closedAt:
 supersedes: []
 supersededBy:
@@ -317,15 +317,15 @@ Matrix/profile invalidation covers raw segment-analysis cache entries, chunk-pac
 
 ## Acceptance criteria
 
-- [ ] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/test/analysis-profile-matrix.test.ts)
-- [ ] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/test/languagetool.test.ts)
-- [ ] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/test/crypto.test.ts)
-- [ ] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` and exact `documentId` targeting while never treating document-id characters as wildcard matching syntax (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/test/segment-analysis.test.ts)
-- [ ] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/test/segment-analysis.test.ts)
-- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL expose the active matrix revision while reconciling evaluated-unit counts with plaintext-free exclusion accounting (evidence: test:packages/worker/test/evaluation-engine.test.ts)
-- [ ] AC-8: WHEN editorial policy uses retired `segmentKind` scope semantics, THEN THE schema SHALL reject the policy (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-9: WHEN service capabilities are emitted for semantic evaluation, THEN THE document SHALL use `language-tools/capabilities@2` and expose `analysis.analysisProfileMatrix.revision` in capability composition inputs (evidence: test:packages/worker/test/capabilities.test.ts)
+- [x] AC-1: WHEN evaluator semantics are represented, THEN THE implementation SHALL provide a typed `language-tools/analysis-profile-matrix@1` artifact with exact rule-id entries (evidence: test:packages/language-tools/test/analysis-profile-matrix.test.ts)
+- [x] AC-2: WHEN a fragment unit is sent to the backend, THEN THE implementation SHALL translate matrix suppressions into that request's `disabledRules` without altering the unit text (evidence: test:packages/worker/test/languagetool.test.ts)
+- [x] AC-3: WHEN a finding fingerprint is computed, THEN THE implementation SHALL use `language-tools/finding@2` inputs including unit identity, effective language, analysis profile, matrix revision (evidence: test:packages/language-tools/test/crypto.test.ts)
+- [x] AC-4: WHEN editorial policy scopes a decision, THEN THE schema SHALL accept exact `unitId` and exact `documentId` targeting while never treating document-id characters as wildcard matching syntax (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-5: WHEN cached analysis is read or written, THEN THE cache descriptor SHALL include the active `matrixRevision` together with analysis profile among evaluator-semantic inputs (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [x] AC-6: WHEN two units differ only by `unitId`, locator, or DOM position, THEN THE implementation SHALL produce the same raw backend findings for identical text, language, profile, backend capability, matrix revision (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [x] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL expose the active matrix revision while reconciling evaluated-unit counts with plaintext-free exclusion accounting (evidence: test:packages/worker/test/evaluation-engine.test.ts)
+- [x] AC-8: WHEN editorial policy uses retired `segmentKind` scope semantics, THEN THE schema SHALL reject the policy (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-9: WHEN service capabilities are emitted for semantic evaluation, THEN THE document SHALL use `language-tools/capabilities@2` and expose `analysis.analysisProfileMatrix.revision` in capability composition inputs (evidence: test:packages/worker/test/capabilities.test.ts)
 
 ## Implementation notes for agents
 

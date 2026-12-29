@@ -1,7 +1,7 @@
 ---
 id: RFC-0001
 title: "Define the semantic text-unit evaluation input contract"
-status: accepted
+status: implemented
 kind: contract
 scope: workspace
 owners:
@@ -11,7 +11,7 @@ reviewers:
 createdAt: 2026-12-28
 updatedAt: 2026-12-29
 enhancedAt: 2026-12-28
-implementedAt:
+implementedAt: 2026-12-29
 closedAt:
 supersedes: []
 supersededBy:
@@ -401,17 +401,17 @@ Cost and latency measurements from `@1` remain historical measurements of the ol
 
 ## Acceptance criteria
 
-- [ ] AC-1: WHEN a consumer submits interactive check input, THEN THE schema SHALL require `language-tools/check-request@2` (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-2: WHEN a document contains evaluated units, THEN THE schema SHALL require a unique non-empty `unitId` for every unit in that document (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-3: WHEN a unit is evaluated, THEN THE schema SHALL require an explicit `analysisProfile` whose value is `prose` or `fragment` (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-4: WHEN a producer omits inventory-only units from evaluation, THEN THE asynchronous input bundle SHALL represent them only through consistent `excludedUnits` counts, classes, and digests (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-5: WHEN input contains unknown fields, malformed exclusion accounting, duplicate identities, or no effective language, THEN THE schema SHALL reject the complete input without partial evaluation (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-6: WHEN locator metadata is present, THEN THE implementation SHALL exclude it from cache identity, finding identity, editorial-policy matching (evidence: test:packages/worker/test/segment-analysis.test.ts)
-- [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL identify evaluated text through `unitId` rather than DOM position or positional segment identity (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-8: WHEN a consumer submits the retired `@1` shape, THEN THE schema SHALL reject the complete input (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-9: WHEN a document is validated, THEN THE schema SHALL require a non-empty bounded `unitRegistryRevision` value (evidence: test:packages/language-tools/test/schemas.test.ts)
-- [ ] AC-10: WHEN evaluation evidence is emitted, THEN THE evidence SHALL carry `unitRegistryRevision` as opaque producer provenance (evidence: test:packages/worker/test/evaluation-engine.test.ts)
-- [ ] AC-11: WHEN asynchronous evaluation input is submitted, THEN THE schema SHALL require `language-tools/input-bundle@2` with a `language-tools/evaluation-baseline@2` baseline object (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-1: WHEN a consumer submits interactive check input, THEN THE schema SHALL require `language-tools/check-request@2` (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-2: WHEN a document contains evaluated units, THEN THE schema SHALL require a unique non-empty `unitId` for every unit in that document (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-3: WHEN a unit is evaluated, THEN THE schema SHALL require an explicit `analysisProfile` whose value is `prose` or `fragment` (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-4: WHEN a producer omits inventory-only units from evaluation, THEN THE asynchronous input bundle SHALL represent them only through consistent `excludedUnits` counts, classes, and digests (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-5: WHEN input contains unknown fields, malformed exclusion accounting, duplicate identities, or no effective language, THEN THE schema SHALL reject the complete input without partial evaluation (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-6: WHEN locator metadata is present, THEN THE implementation SHALL exclude it from cache identity, finding identity, editorial-policy matching (evidence: test:packages/worker/test/segment-analysis.test.ts)
+- [x] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL identify evaluated text through `unitId` rather than DOM position or positional segment identity (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-8: WHEN a consumer submits the retired `@1` shape, THEN THE schema SHALL reject the complete input (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-9: WHEN a document is validated, THEN THE schema SHALL require a non-empty bounded `unitRegistryRevision` value (evidence: test:packages/language-tools/test/schemas.test.ts)
+- [x] AC-10: WHEN evaluation evidence is emitted, THEN THE evidence SHALL carry `unitRegistryRevision` as opaque producer provenance (evidence: test:packages/worker/test/evaluation-engine.test.ts)
+- [x] AC-11: WHEN asynchronous evaluation input is submitted, THEN THE schema SHALL require `language-tools/input-bundle@2` with a `language-tools/evaluation-baseline@2` baseline object (evidence: test:packages/language-tools/test/schemas.test.ts)
 
 ## Implementation notes for agents
 

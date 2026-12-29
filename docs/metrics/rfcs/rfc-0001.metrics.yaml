@@ -1,0 +1,80 @@
+rfcId: RFC-0001
+generatedAt: 2026-12-29T21:07:00.103Z
+pipeline:
+  - step: review
+    skill: fo-review
+    commitSha: bbde38da4633dc89e96cc39eab31035e0999283c
+    timestamp: 2026-12-29T22:05:32+01:00
+  - step: review
+    skill: fo-review
+    commitSha: aaf52ff0f06b15f315f838b936e5d91d0b7b150a
+    timestamp: 2026-12-29T21:44:42+01:00
+  - step: implement
+    skill: fo-idea-implement
+    commitSha: 08175d6703d47d3e6729c4fa3923fe2bfb5b8c27
+    timestamp: 2026-12-29T19:09:45+01:00
+  - step: implement
+    skill: fo-idea-implement
+    commitSha: 3b1ad7b05a8130186c31a2a09d56ade0ccff1953
+    timestamp: 2026-12-29T18:13:30+01:00
+  - step: implement
+    skill: fo-idea-implement
+    commitSha: 079e469035d36c57e2dd3b01d8405a9a573cfb8f
+    timestamp: 2026-12-29T17:20:20+01:00
+  - step: test
+    skill: null
+    commitSha: 2f597730e11fef9e02fcd97ae6169573583b6482
+    timestamp: 2026-12-29T17:17:46+01:00
+  - step: implement
+    skill: fo-idea-implement
+    commitSha: 4c79556730c8a39d06ddc1090375464d16f1e61a
+    timestamp: 2026-12-29T17:12:25+01:00
+  - step: implement
+    skill: fo-idea-implement
+    commitSha: 2ec25a07f68309eab42e95c84bdd845fbd01a468
+    timestamp: 2026-12-29T17:11:33+01:00
+  - step: plan
+    skill: fo-idea-plan
+    commitSha: 1fd04242fffb84bcd0260bdb94bedcbb3c7a2368
+    timestamp: 2026-12-29T14:28:11+01:00
+  - step: review
+    skill: fo-review
+    commitSha: 64870e6d36e4a3b45189104b6a345d49d84f788a
+    timestamp: 2026-12-29T06:10:21+01:00
+  - step: enhance
+    skill: fo-idea-enhance
+    commitSha: f1b3ec5269afaed7676e18d72abcb6ea05ddc75b
+    timestamp: 2026-12-29T06:10:21+01:00
+  - step: enhance
+    skill: fo-idea-enhance
+    commitSha: ecea9aa92c8e7a6bc2531466e3ec5b1a00b0b942
+    timestamp: 2026-12-29T06:10:21+01:00
+  - step: enhance
+    skill: fo-idea-enhance
+    commitSha: aec62d43baf85fddaafd75a9994c9e229d917e06
+    timestamp: 2026-12-29T06:10:21+01:00
+  - step: audit
+    skill: fo-idea-audit
+    commitSha: 0bdeb6ceb35cff152fbbabb0bab99d0490fa3469
+    timestamp: 2026-12-29T06:10:21+01:00
+  - step: docs
+    skill: null
+    commitSha: 0582b73bdf0586abe7122a998f6ce7b4b6ad6ace
+    timestamp: 2026-12-29T06:10:21+01:00
+review:
+  findingsCount: 1
+  findingsByAxis:
+    A: 1
+  verdict: approved
+fix: null
+verification:
+  probesTotal: 23
+  probesPassed: 23
+  evidencePath: docs/rfcs/verification/rfc-0001.generated.yaml
+result:
+  acceptanceCriteriaTotal: 11
+  acceptanceCriteriaMet: 11
+timings:
+  firstCommitAt: 2026-12-29T06:10:21+01:00
+  lastCommitAt: 2026-12-29T22:05:32+01:00
+  totalDurationMs: 57311000
