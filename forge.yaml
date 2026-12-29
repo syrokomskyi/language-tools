@@ -35,7 +35,7 @@ bindings:
     outcomeServe: null
     checkRun: null
   paths:
-    invariantsFile: null
+    invariantsFile: docs/architecture-dna.md
     compassDocs: []
     reviewsDir: docs/reviews
     handoffsDir: docs/handoffs
