@@ -9,6 +9,7 @@ owners:
 reviewers: []
 createdAt: 2026-12-28
 updatedAt: 2026-12-28
+enhancedAt: 2026-12-28
 implementedAt:
 closedAt:
 supersedes: []
@@ -22,7 +23,7 @@ satisfies:
   - DNA-2
   - DNA-3
 versionBump: minor
-promotes: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8]
+promotes: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9, AC-10, AC-11]
 commands:
   proposed: []
   added: []
@@ -56,6 +57,16 @@ acceptance:
     path: "packages/language-tools/src/schemas.ts"
     pattern: "language-tools/check-request@2"
     expectationSource: requirement
+  - probe: file-contains
+    criterion: AC-11
+    path: "packages/language-tools/src/schemas.ts"
+    pattern: "language-tools/input-bundle@2"
+    expectationSource: requirement
+  - probe: file-contains
+    criterion: AC-11
+    path: "packages/language-tools/src/schemas.ts"
+    pattern: "language-tools/evaluation-baseline@2"
+    expectationSource: requirement
   - probe: test
     criterion: AC-2
     file: "packages/language-tools/src/schemas.test.ts"
@@ -68,7 +79,7 @@ acceptance:
     pattern: "unitId"
     expectationSource: requirement
   - probe: file-contains
-    criterion: AC-2
+    criterion: AC-9
     path: "packages/language-tools/src/schemas.ts"
     pattern: "unitRegistryRevision"
     expectationSource: requirement
@@ -133,6 +144,29 @@ acceptance:
     expect:
       exitCode: 0
     expectationSource: independent
+  - probe: test
+    criterion: AC-9
+    file: "packages/language-tools/src/schemas.test.ts"
+    expect:
+      exitCode: 0
+    expectationSource: independent
+  - probe: test
+    criterion: AC-10
+    file: "packages/worker/src/lib/evaluation-engine.test.ts"
+    expect:
+      exitCode: 0
+    expectationSource: independent
+  - probe: test
+    criterion: AC-11
+    file: "packages/language-tools/src/schemas.test.ts"
+    expect:
+      exitCode: 0
+    expectationSource: independent
+  - probe: file-contains
+    criterion: AC-10
+    path: "packages/worker/src/lib/evaluation-engine.ts"
+    pattern: "unitRegistryRevision"
+    expectationSource: requirement
 ---
 
 # RFC-0001: Define the semantic text-unit evaluation input contract
@@ -165,7 +199,7 @@ Finally, `@1` asynchronous bundles have no machine-checkable accounting for unit
 
 Language Tools introduces a clean-break `language-tools/*@2` semantic text-unit input contract.
 
-The public input vocabulary uses `units` and `unitId` rather than `segments` and `segmentId`. This naming is a deliberate clean-break design choice in this draft: the transport object represents a semantic linguistic unit, not a DOM slice. The retired `@1` `profile: "proofread"` field is not carried forward; `analysisProfile` is the only evaluator-behavior field. A `unitId` is stable semantic identity supplied by the producer. It is opaque to Language Tools, unique within its document, and must not be derived from sibling position, visual order, or a DOM path. The same logical source unit may reuse the same `unitId` across documents when reuse is intentional; uniqueness is required only within one document.
+The public input vocabulary uses `units` and `unitId` rather than `segments` and `segmentId`. This naming is a deliberate clean-break design choice in this draft: the transport object represents a semantic linguistic unit, not a DOM slice. The retired `@1` `profile: "proofread"` field is not carried forward; `analysisProfile` is the only evaluator-behavior field. A `unitId` is stable semantic identity supplied by the producer. It is opaque to Language Tools, unique within its document, and must not be derived from sibling position, visual order, or a DOM path. During enhancement the operator fixed translation identity: a `unitId` identifies the stable locale-independent logical content or message slot, while `lang` remains a separate evaluation and policy axis. The same logical source slot therefore reuses the same `unitId` across locale documents when reuse is intentional; uniqueness is required only within one document, and repeated instances inside one document require stable instance or slot keys.
 
 Document-level input carries `unitRegistryRevision` as opaque producer provenance for the versioned `unitKind` registry. Every evaluated unit carries all of the following fields:
 
@@ -246,9 +280,40 @@ interface EvaluationDocumentV2 {
   units: SemanticTextUnitInput[];
   excludedUnits?: ExcludedUnitsAccounting;
 }
+
+interface EvaluationBaselineEntryV2 {
+  fingerprint: string;
+  note?: string;
+}
+
+interface EvaluationBaselineV2 {
+  schema: "language-tools/evaluation-baseline@2";
+  entries: EvaluationBaselineEntryV2[];
+}
+
+interface EditorialPolicyV2 {
+  schema: "language-tools/editorial-policy@2";
+  // Entry shape is owned by RFC-0002.
+}
+
+interface InputBundleV2 {
+  schema: "language-tools/input-bundle@2";
+  bundleRevision: string;
+  tenantNamespace: string;
+  createdAt: string; // RFC 3339 timestamp
+  corpus: {
+    schema: string; // opaque producer corpus schema provenance
+    documents: EvaluationDocumentV2[];
+  };
+  policy: EditorialPolicyV2;
+  baseline: EvaluationBaselineV2;
+  editorial: {
+    revision: string; // opaque producer editorial provenance
+  };
+}
 ```
 
-Exact schema validation remains strict-object validation in `packages/language-tools/src/schemas.ts`. The TypeScript shape above is contractual, not an implementation prescription.
+Exact schema validation remains strict-object validation in `packages/language-tools/src/schemas.ts`. The TypeScript shape above is contractual, not an implementation prescription. `bundleRevision` and `editorial.revision` are bounded opaque provenance strings, not semver requirements. Baseline entries are unique `language-tools/finding@2` fingerprints; no positional or `@1` fingerprint is valid in a `@2` baseline. Canonical bundle digests are SHA-256 over the UTF-8 canonical JSON of the complete strict bundle. Corpus, policy, and baseline component digests are SHA-256 over their canonical JSON subobjects. The same typed package owns canonicalization and digest helpers; consumers must not mirror the algorithm locally.
 
 ### File system responsibilities
 
@@ -262,7 +327,7 @@ Exact schema validation remains strict-object validation in `packages/language-t
 
 ### Output format
 
-Validation failures remain typed contract errors. A request containing an unknown profile or duplicate `unitId` returns a structured 4xx error; it is never partially evaluated. Evaluation evidence uses `unitId` in coverage, results, finding identity inputs, and artifact metadata.
+Validation failures remain typed contract errors. A request containing an unknown profile or duplicate `unitId` returns a structured 4xx error; it is never partially evaluated. Evaluation evidence uses `unitId` in coverage, results, finding identity inputs, and artifact metadata. Artifact upload, one-shot consumption, retention cleanup, idempotent evaluation replay, and tenant/global inflight control remain service-owned lifecycle behavior; this input contract does not weaken or redefine those operational controls. Existing byte/count caps remain enforceable capability constraints unless a later capability revision explicitly changes them — correctness-first does not mean unbounded input.
 
 ### Failure modes
 
@@ -271,6 +336,7 @@ The service fails closed when:
 - `analysisProfile` is absent or outside the closed registry;
 - `unitId` is absent, empty, duplicated within a document, or syntactically invalid;
 - neither document nor unit supplies an effective language;
+- `unitRegistryRevision` is absent or syntactically invalid;
 - `unitKind` is absent or violates the lowercase typed-metadata syntax (`[a-z0-9][a-z0-9._-]*`);
 - `excludedUnits` accounting is malformed, internally inconsistent, or includes plaintext;
 - unknown fields appear in strict input objects.
@@ -279,9 +345,11 @@ A locator may be absent. When present, it is diagnostic only and must not alter 
 
 ## Rollout
 
-There is no compatibility layer and no automatic migration from `@1`. Existing dp7 measurement artifacts are invalidated as acceptance evidence. The dp7 pilot is the first consumer of `@2`; other consumers adopt only after the shared Werkstatt rendered-unit contract and the dp7 pilot pass end to end.
+There is no compatibility layer and no automatic migration from `@1`. The dp7 pilot is the first consumer of `@2`; other consumers adopt only after the shared Werkstatt rendered-unit contract and the dp7 pilot pass end to end.
 
-Cost and latency measurements from `@1` remain historical measurements of the old segmentation shape. They are not target-state evidence for `@2` because correctness takes priority and the unit population intentionally changes.
+The following pre-`@2` artifact classes are logically invalidated as acceptance evidence and must never be reused as target-state input, baselines, or editorial decisions: positional evaluation input bundles and uploaded input artifacts; evaluation results, evidence, coverage facts, and finding fingerprints; segment/chunk cache entries keyed under `@1` semantics; baseline candidates and accepted baseline entries; migration exception ledgers; dp7 triage ledgers, review boards, operator plaintext worksheets, decision drafts, and review wizard state; measurement summaries whose unit population or cost shape depends on positional segmentation. They may remain local historical artifacts only until separately approved cleanup. Platform evidence unrelated to segmentation semantics — deployment, provisioning, container/SBOM/vulnerability scanning, admission control, retention mechanics, and cache mechanics evidence — is not invalidated by this contract.
+
+Cost and latency measurements from `@1` remain historical measurements of the old segmentation shape. They are not target-state evidence for `@2` because correctness takes priority and the unit population intentionally changes. The design is reversible cheaply before producer adoption. After rendered-unit generation, service evidence, and editorial decisions accumulate, reversal would mean invalidating the `@2` evidence base as well; there is no zero-cost rollback to positional identity.
 
 ## Alternatives considered
 
@@ -309,12 +377,14 @@ Cost and latency measurements from `@1` remain historical measurements of the ol
 | ID  | Value | Source | Checked by |
 | --- | ----- | ------ | ---------- |
 | FI-1 | `language-tools/check-request@2` is the clean-break interactive request schema | D-0010 clean-slate decision | AC-1 |
-| FI-2 | `unitId` is the stable semantic identity field | D-0010 stable-identity decision | AC-2 |
+| FI-2 | `unitId` is the stable locale-independent logical-slot identity field | D-0010 stable-identity decision plus enhancement Q4 | AC-2 |
 | FI-3 | `analysisProfile` is the evaluator-owned behavior field | D-0010 two-axis decision | AC-3 |
 | FI-4 | `prose` is the complete-passage analysis profile | this draft's proposed initial closed vocabulary | AC-3 |
 | FI-5 | `fragment` is the standalone-fragment analysis profile | this draft's proposed initial closed vocabulary | AC-3 |
 | FI-6 | `excludedUnits` is plaintext-free aggregate accounting for inventory-only units | D-0010 inventory-yes/eval-no decision | AC-4 |
-| FI-7 | `unitRegistryRevision` is mandatory opaque producer provenance for versioned unit kinds | D-0010 versioned unit-kind decision | AC-2 |
+| FI-7 | `unitRegistryRevision` is mandatory opaque producer provenance for versioned unit kinds | D-0010 versioned unit-kind decision | AC-9 |
+| FI-8 | `language-tools/input-bundle@2` is the clean-break asynchronous bundle schema | D-0010 clean-slate decision plus the existing `@1` bundle shape | AC-11 |
+| FI-9 | `language-tools/evaluation-baseline@2` is the clean-break baseline schema for versioned finding fingerprints | enhancement inference from service-owned fingerprint semantics | AC-11 |
 
 ## Acceptance criteria
 
@@ -326,6 +396,9 @@ Cost and latency measurements from `@1` remain historical measurements of the ol
 - [ ] AC-6: WHEN locator metadata is present, THEN THE implementation SHALL exclude it from cache identity, finding identity, editorial-policy matching (evidence: test:packages/worker/src/lib/segment-analysis.test.ts)
 - [ ] AC-7: WHEN evaluation evidence is emitted, THEN THE evidence SHALL identify evaluated text through `unitId` rather than DOM position or positional segment identity (evidence: test:packages/language-tools/src/schemas.test.ts)
 - [ ] AC-8: WHEN a consumer submits the retired `@1` shape, THEN THE schema SHALL reject the complete input (evidence: test:packages/language-tools/src/schemas.test.ts)
+- [ ] AC-9: WHEN a document is validated, THEN THE schema SHALL require a non-empty bounded `unitRegistryRevision` value (evidence: test:packages/language-tools/src/schemas.test.ts)
+- [ ] AC-10: WHEN evaluation evidence is emitted, THEN THE evidence SHALL carry `unitRegistryRevision` as opaque producer provenance (evidence: test:packages/worker/src/lib/evaluation-engine.test.ts)
+- [ ] AC-11: WHEN asynchronous evaluation input is submitted, THEN THE schema SHALL require `language-tools/input-bundle@2` with a `language-tools/evaluation-baseline@2` baseline object (evidence: test:packages/language-tools/src/schemas.test.ts)
 
 ## Implementation notes for agents
 
@@ -335,7 +408,8 @@ Implementation order after acceptance:
 2. update cache, fingerprint, coverage, workflow, and evidence canonicalization atomically;
 3. update measurement tooling to emit and consume only typed `@2` artifacts;
 4. run the dp7 pilot against fresh Werkstatt rendered-unit extraction;
-5. invalidate pre-`@2` input, cache, baseline, editorial-decision, and measurement artifacts as acceptance evidence.
+5. invalidate pre-`@2` input, cache, baseline, editorial-decision, and measurement artifacts as acceptance evidence;
+6. update package documentation, operator runbooks, measurement tooling language, and agent-facing examples so public vocabulary consistently uses units rather than segments.
 
 ## Open questions
 
