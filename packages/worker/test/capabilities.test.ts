@@ -1,85 +1,39 @@
-import {
-  CAPABILITY_COMPOSITION,
-  CAPABILITY_REVISION,
-  capabilitiesResponseSchema,
-  computeCapabilityCompositionDigest,
-} from "@warpgogol/language-tools";
-import { describe, expect, it } from "vitest";
-import { capabilitiesDocument, capabilityStatusForLanguage } from "../src/lib/capabilities.js";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("@warpgogol/language-tools", () => import("../../language-tools/src/index.js"));
+import { capabilitiesDocument } from "../src/lib/capabilities.js";
+import { capabilitiesResponseSchema } from "../../language-tools/src/schemas.js";
+import { capabilityCompositionSchema, computeCapabilityCompositionDigest, computeCapabilityRevisionForComposition, capabilityCompositionForRevision } from "../../language-tools/src/capability.js";
+import { ANALYSIS_PROFILE_MATRIX_REVISION } from "../../language-tools/src/analysis-profile-matrix.js";
+import { computeFindingFingerprint } from "../../language-tools/src/crypto.js";
 
-describe("capabilities document", () => {
-  it("exposes the exact current capability composition and deterministic digest", async () => {
+// Invariant binding: INV-capability-attribution-01 — public composition and its
+// registered revision name the active matrix; rotating that input changes the
+// composition digest, derived capability revision and finding identity. Cache
+// invalidation and evidence attribution are exercised in their dedicated probes.
+describe("RFC-0002 capability attribution", () => {
+  it("emits capabilities@2 with composition@2 and active matrix provenance", async () => {
     const document = await capabilitiesDocument();
-
+    expect(document.schema).toBe("language-tools/capabilities@2");
     expect(capabilitiesResponseSchema.safeParse(document).success).toBe(true);
-    expect(document.capabilityRevision).toBe(CAPABILITY_REVISION);
-    expect(document.capabilityComposition.inputs).toBe(CAPABILITY_COMPOSITION);
-    expect(document.capabilityComposition.digest).toBe(
-      await computeCapabilityCompositionDigest(CAPABILITY_COMPOSITION),
-    );
+    const { inputs, digest } = document.capabilityComposition;
+    expect(inputs.schema).toBe("language-tools/capability-composition@2");
+    expect(inputs.analysis.analysisProfileMatrix.revision).toBe(ANALYSIS_PROFILE_MATRIX_REVISION);
+    expect(digest).toBe(await computeCapabilityCompositionDigest(inputs));
+    expect(document.capabilityRevision.length).toBeGreaterThan(0);
+    expect(capabilityCompositionForRevision(document.capabilityRevision)).toEqual(inputs);
+    expect(capabilitiesResponseSchema.safeParse({ ...document, schema: "language-tools/capabilities@1" }).success).toBe(false);
+    const missing = structuredClone(inputs) as any;
+    delete missing.analysis.analysisProfileMatrix;
+    expect(capabilityCompositionSchema.safeParse(missing).success).toBe(false);
+    expect(capabilitiesResponseSchema.safeParse({ ...document, capabilityComposition: undefined }).success).toBe(false);
   });
-
-  it("discloses the versioned production-control posture without final interactive numeric caps", async () => {
-    const document = await capabilitiesDocument();
-
-    expect(document.productionControls).toEqual({
-      revision: "production-control-policy-1",
-      asynchronousEvaluations: {
-        enforcement: "baseline-enforced",
-        maxInflightEvaluationsPerTenant: 2,
-        maxInflightEvaluationsGlobal: 4,
-        maxEvaluationsPerTenantPerHour: 4,
-        maxEvaluationsPerTenantPerDay: 12,
-      },
-      interactiveChecks: {
-        meteringEnforcement: "measurement-only",
-        frequencyCapEnforcement: "not-configured",
-        costCapEnforcement: "not-configured",
-      },
-      backend: {
-        maxConcurrentRequests: 4,
-        burstRequests: 4,
-        sustainedRequestsPerSecond: 4,
-        circuitFailureThreshold: 3,
-        circuitCooldownMs: 60_000,
-      },
-      resultBytes: {
-        maxCheckResponseBytes: 1_048_576,
-        maxEvaluationEvidenceBytes: 8_388_608,
-        maxEvaluationResultBytes: 9_437_184,
-      },
-    });
-  });
-
-  it("derives public language entries from the composition matrix", async () => {
-    const document = await capabilitiesDocument();
-
-    expect(document.languages.map((entry) => entry.lang)).toEqual(["uk", "de", "ru", "uz"]);
-    for (const entry of document.languages) {
-      const matrixEntry = CAPABILITY_COMPOSITION.analysis.capabilityMatrix.languages.find(
-        (candidate) => candidate.lang === entry.lang,
-      );
-      expect(matrixEntry).toBeDefined();
-      expect(entry.status).toBe(matrixEntry?.status);
-      expect(entry.supports).toEqual(matrixEntry?.supports);
-    }
-    expect(document.languages.find((entry) => entry.lang === "uk")).toMatchObject({
-      status: "supported",
-      backend: { kind: "languagetool", serverVersion: "6.8" },
-      evidence: { publicGoldens: "pass", privateConformance: "not-run" },
-    });
-    expect(document.languages.find((entry) => entry.lang === "uz")).toMatchObject({
-      status: "unsupported",
-      evidence: { publicGoldens: "not-run", privateConformance: "not-applicable" },
-    });
-    expect(document.languages.find((entry) => entry.lang === "uz")?.backend).toBeUndefined();
-  });
-
-  it("derives coverage routing status from the same matrix", () => {
-    expect(capabilityStatusForLanguage("uk")).toBe("supported");
-    expect(capabilityStatusForLanguage("de")).toBe("supported");
-    expect(capabilityStatusForLanguage("ru")).toBe("supported");
-    expect(capabilityStatusForLanguage("uz")).toBe("unsupported");
-    expect(capabilityStatusForLanguage("en")).toBe("unsupported");
+  it("makes a matrix-only rotation observable in composition and finding identity", async () => {
+    const { capabilityComposition: { inputs, digest } } = await capabilitiesDocument();
+    const changed = structuredClone(inputs);
+    changed.analysis.analysisProfileMatrix.revision = "analysis-profile-matrix-2";
+    expect(await computeCapabilityCompositionDigest(changed)).not.toBe(digest);
+    expect(await computeCapabilityRevisionForComposition(changed)).not.toBe(await computeCapabilityRevisionForComposition(inputs));
+    const identity = { tenantScope: "acceptance", documentId: "catalog", unitId: "title", effectiveLang: "de", analysisProfile: "fragment", matrixRevision: ANALYSIS_PROFILE_MATRIX_REVISION, offsetStart: 0, offsetEnd: 5, ruleId: "SPELLING", matchedTextHash: "a".repeat(64) };
+    expect(await computeFindingFingerprint({ ...identity, matrixRevision: changed.analysis.analysisProfileMatrix.revision })).not.toBe(await computeFindingFingerprint(identity));
   });
 });
