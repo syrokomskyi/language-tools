@@ -1,0 +1,17 @@
+schema: forge/review-dispatch@1
+dispatchId: 410b13c4-6d36-4c42-b920-9c3b3f7b578d
+backend: opencode
+binary: /home/syrokomskyi/.opencode/bin/opencode
+model: opencode-go/gpt-6-luna
+cwd: /home/syrokomskyi/projects/warpgogol/products/language-tools@auto-session-261229-01-semantic-text-unit-contracts
+promptSha256: fa84b216e71ed8f23a38d04bcd8aa3ae02340c6895779b967c62060fd2fc29f7
+stdoutSha256: 74e36924f81dedcb1d353a020e1d30c973262d72c7295d75ac34d2b78f6e08d8
+stderrSha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+startedAt: 2026-12-29T20:43:56.349Z
+finishedAt: 2026-12-29T20:43:59.595Z
+durationMs: 3246
+permissionOverlaySha256: 9a9249e6c0cb154b10815d2b158a29e0c768cc6bd0d44f3ff5ec022cfab353c9
+outcome: execution-failed
+exitCode: 1
+error: OpenCode Go monthly usage limit reached. Switch to a free model, or turn
+  on Extra Usage on the Go page in OpenCode Console to keep going.
