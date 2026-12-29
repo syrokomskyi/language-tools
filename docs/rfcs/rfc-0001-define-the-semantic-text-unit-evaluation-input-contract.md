@@ -79,6 +79,11 @@ acceptance:
     pattern: "unitId"
     expectationSource: requirement
   - probe: file-contains
+    criterion: AC-2
+    path: "packages/language-tools/src/schemas.ts"
+    pattern: "documentId"
+    expectationSource: requirement
+  - probe: file-contains
     criterion: AC-9
     path: "packages/language-tools/src/schemas.ts"
     pattern: "unitRegistryRevision"
@@ -199,7 +204,7 @@ Finally, `@1` asynchronous bundles have no machine-checkable accounting for unit
 
 Language Tools introduces a clean-break `language-tools/*@2` semantic text-unit input contract.
 
-The public input vocabulary uses `units` and `unitId` rather than `segments` and `segmentId`. This naming is a deliberate clean-break design choice in this draft: the transport object represents a semantic linguistic unit, not a DOM slice. The retired `@1` `profile: "proofread"` field is not carried forward; `analysisProfile` is the only evaluator-behavior field. A `unitId` is stable semantic identity supplied by the producer. It is opaque to Language Tools, unique within its document, and must not be derived from sibling position, visual order, or a DOM path. During enhancement the operator fixed translation identity: a `unitId` identifies the stable locale-independent logical content or message slot, while `lang` remains a separate evaluation and policy axis. The same logical source slot therefore reuses the same `unitId` across locale documents when reuse is intentional; uniqueness is required only within one document, and repeated instances inside one document require stable instance or slot keys.
+The public input vocabulary uses `units` and `unitId` rather than `segments` and `segmentId`. This naming is a deliberate clean-break design choice in this draft: the transport object represents a semantic linguistic unit, not a DOM slice. The retired `@1` `profile: "proofread"` field is not carried forward; `analysisProfile` is the only evaluator-behavior field. A `documentId` is stable logical document identity supplied by the producer. It is opaque to Language Tools and must be independent of route, output-file location, visual placement, or deployment URL shape; those values belong only in diagnostic locators. Language Tools cannot verify producer stability mechanically, but it treats `documentId` as semantic identity rather than a removable hint. A `unitId` is stable semantic identity supplied by the producer. It is opaque to Language Tools, unique within its document, and must not be derived from sibling position, visual order, or a DOM path. During enhancement the operator fixed translation identity: a `unitId` identifies the stable locale-independent logical content or message slot, while `lang` remains a separate evaluation and policy axis. The same logical source slot therefore reuses the same `unitId` across locale documents when reuse is intentional; uniqueness is required only within one document, and repeated instances inside one document require stable instance or slot keys.
 
 Document-level input carries `unitRegistryRevision` as opaque producer provenance for the versioned `unitKind` registry. Every evaluated unit carries all of the following fields:
 
@@ -385,6 +390,7 @@ Cost and latency measurements from `@1` remain historical measurements of the ol
 | FI-7 | `unitRegistryRevision` is mandatory opaque producer provenance for versioned unit kinds | D-0010 versioned unit-kind decision | AC-9 |
 | FI-8 | `language-tools/input-bundle@2` is the clean-break asynchronous bundle schema | D-0010 clean-slate decision plus the existing `@1` bundle shape | AC-11 |
 | FI-9 | `language-tools/evaluation-baseline@2` is the clean-break baseline schema for versioned finding fingerprints | enhancement inference from service-owned fingerprint semantics | AC-11 |
+| FI-10 | `documentId` is stable logical document identity independent of route or file location | enhancement Q6 operator decision | AC-2 |
 
 ## Acceptance criteria
 
