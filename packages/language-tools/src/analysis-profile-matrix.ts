@@ -163,6 +163,8 @@ function ensureAnalysisProfileMatrixStructure(): void {
   matrixStructureValidated = true;
 }
 
+ensureAnalysisProfileMatrixStructure();
+
 const disabledRuleIndex = new Map<string, readonly string[]>();
 for (const entry of ANALYSIS_PROFILE_MATRIX.entries) {
   const key = `${entry.profile}${entry.lang}`;
