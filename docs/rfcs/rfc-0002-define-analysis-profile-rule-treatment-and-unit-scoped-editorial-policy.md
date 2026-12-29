@@ -155,7 +155,7 @@ The initial closed profile vocabulary remains `prose` and `fragment` from RFC-00
 
 The canonical matrix is an immutable typed artifact exported by `@warpgogol/language-tools`; the worker consumes that package artifact and never maintains a local mirror. Entries are deterministically sorted by `(profile, lang, ruleId)` and contain no duplicates. The first scalar revision is `analysis-profile-matrix-1`; revision strings use lowercase typed revision syntax and are never mutated in place. Any entry, treatment, reason, ordering rule, or interpretation change requires a new scalar revision. The matrix revision becomes an explicit input to capability composition, so a semantic matrix change also rotates the composed capability revision according to the existing capability-composition doctrine.
 
-The matrix is seeded only after implementation audits exact LanguageTool 6.8 rule identifiers per supported language. Startup or deployment validation mechanically compares every matrix rule id with the pinned backend rule inventory for that language; unknown, renamed, or removed rule ids fail closed instead of silently becoming no-op suppressions. Matrix entries use exact rule ids and exact language codes, not wildcards, producer kinds, regexes, or freeform categories; language-independent suppressions are duplicated deliberately for each supported language in v1. Absence of an entry means the backend default treatment. An entry with treatment `suppress` is translated into the backend request's `disabledRules` parameter for that unit evaluation as a sorted unique exact-rule list. The matrix does not concatenate units, add punctuation, infer missing context, or alter the submitted text.
+The matrix is seeded only after implementation audits exact LanguageTool 6.8 rule identifiers per supported language. Startup or deployment validation mechanically compares every matrix rule id with the pinned backend rule inventory for that language and recomputes `backendAudit.ruleInventoryDigest`; unknown, renamed, removed, or digest-mismatched rule inventories fail closed instead of silently becoming no-op suppressions. Matrix entries use exact rule ids and exact language codes, not wildcards, producer kinds, regexes, or freeform categories; language-independent suppressions are duplicated deliberately for each supported language in v1. Absence of an entry means the backend default treatment. An entry with treatment `suppress` is translated into the backend request's `disabledRules` parameter for that unit evaluation as a comma-joined sorted unique exact-rule list. The serialized list is bounded at 1024 rule ids, matching the service's existing disabled-inventory bound; exceeding the bound is a matrix validation failure rather than a truncated request. The matrix does not concatenate units, add punctuation, infer missing context, or alter the submitted text.
 
 `matrixRevision` is evaluator semantics. It participates in capability reporting, cache-key inputs, finding fingerprint canonicalization, evaluation evidence, and policy-review provenance. A matrix change is a semantic evaluator change, not a transparent operational deploy.
 
@@ -196,6 +196,11 @@ interface AnalysisProfileMatrixEntry {
 interface AnalysisProfileMatrixV1 {
   schema: "language-tools/analysis-profile-matrix@1";
   matrixRevision: string;
+  backendAudit: {
+    languageToolVersion: "6.8";
+    ruleInventoryDigest: string; // sha256:<hex> over canonical exact-rule inventory
+    auditedAt: string; // RFC 3339 timestamp
+  };
   entries: AnalysisProfileMatrixEntry[];
 }
 
