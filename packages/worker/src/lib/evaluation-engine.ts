@@ -292,7 +292,7 @@ export async function analyzeEvaluationChunk(options: {
   };
 }
 
-// @ai-invariant[INV-unit-evidence-01]: Evaluation evidence identifies evaluated inventory by semantic unitId, carries producer registry provenance and active matrix provenance, and derives evaluated/excluded counts only from plaintext-free control accounting. (checked-by: test:packages/worker/test/evaluation-engine.test.ts)
+// @ai-invariant[INV-unit-evidence-01]: Evaluation evidence identifies evaluated inventory by semantic unitId, carries producer registry provenance and active matrix provenance, and derives evaluated/excluded counts only from plaintext-free control accounting. (checked-by: test:packages/worker/test/evaluation-engine.test.ts, test:packages/worker/test/segment-analysis.test.ts)
 export async function buildEvaluationEvidence(options: {
   evaluationId: string;
   tenantNamespace: string;
