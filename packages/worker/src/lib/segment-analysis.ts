@@ -8,6 +8,7 @@ import {
   PRODUCTION_CONTROL_POLICY_REVISION,
   SYNC_CHECK_LIMITS,
   analysisProfileDisabledRules,
+  analysisProfileSchema,
   validateAnalysisProfileMatrix,
   type CheckRequest,
   type Finding,
@@ -202,6 +203,17 @@ export async function analyzeUnitBatch(options: {
 }): Promise<UnitAnalysisOutput[]> {
   const backendSaturation = options.backendSaturation ?? "fail-fast";
   await validateAnalysisProfileMatrix();
+  for (const item of options.items) {
+    if (!analysisProfileSchema.safeParse(item.unit.analysisProfile).success) {
+      throw serviceError(
+        400,
+        "invalid_request",
+        "Semantic unit analysisProfile must be one of the closed @2 profile vocabulary.",
+        false,
+        { unitId: item.unit.unitId },
+      );
+    }
+  }
   const outputs = new Array<UnitAnalysisOutput | undefined>(options.items.length);
   const cache = options.env ? await createCacheContext({ env: options.env }) : undefined;
 
