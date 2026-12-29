@@ -21,9 +21,9 @@ export type LanguageToolRuleInventory = {
   upstreamCommit: "e807fcde6a6506191e1470744d2345da28c26be6";
   sourceEndpoint: "/v2/configinfo";
   languages: {
-    de: { backendCode: "de-DE"; ruleIds: readonly string[] };
-    uk: { backendCode: "uk-UA"; ruleIds: readonly string[] };
-    ru: { backendCode: "ru-RU"; ruleIds: readonly string[] };
+    de: { backendCode: "de-DE"; ruleIds: string[] };
+    uk: { backendCode: "uk-UA"; ruleIds: string[] };
+    ru: { backendCode: "ru-RU"; ruleIds: string[] };
   };
 };
 
