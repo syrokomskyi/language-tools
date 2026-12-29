@@ -33,3 +33,19 @@ items:
       semantic projection belongs to Werkstatt, and target-state Language Tools
       measurement/probe tooling must emit or consume only @2 artifacts."
     answeredAt: 2026-12-29
+  - id: Q-3
+    doc: RFC-0001
+    stage: plan
+    question: Should RFC-0001 be fully stamped before RFC-0002 implementation, or
+      should the coupled contract wave implement both before batch closure?
+    resolutionPath: codebase
+    options: []
+    status: auto-resolved
+    answer: "Implement RFC-0001's semantic-unit foundation first and RFC-0002's
+      matrix semantics second, but close/stamp the coupled wave after both
+      implementations are coherent: RFC-0001 requires finding@2 baseline
+      semantics while RFC-0002 owns the matrix revision in those fingerprints,
+      and both RFCs say the first matrix revision is introduced together with
+      the @2 input contract. Sequential stamping would certify a transitional
+      evaluator generation that the accepted contracts do not define."
+    answeredAt: 2026-12-29

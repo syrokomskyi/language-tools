@@ -21,6 +21,8 @@ scope:
 
 # Implementation Plan: RFC-0002 — Define analysis-profile rule treatment and unit-scoped editorial policy
 
+> Wave-closure amendment (queue decision Q-3): this plan carries the joint verifier/review/evidence/stamp closure for both RFC-0001 and RFC-0002. Implementation still layers matrix semantics after the RFC-0001 input foundation, but no transitional pre-matrix evaluator generation is stamped.
+
 ## 1. Objectives
 
 - [ ] Objective 1 — audit the pinned LanguageTool 6.8 backend exactly and encode a typed immutable `language-tools/analysis-profile-matrix@1` artifact at revision `analysis-profile-matrix-1` — AC-1.

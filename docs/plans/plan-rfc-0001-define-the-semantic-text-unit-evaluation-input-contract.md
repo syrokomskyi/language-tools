@@ -23,6 +23,8 @@ scope:
 
 # Implementation Plan: RFC-0001 — Define the semantic text-unit evaluation input contract
 
+> Wave-closure amendment (queue decision Q-3): implement the RFC-0001 semantic-unit foundation first and RFC-0002 matrix semantics second, but close/stamp the coupled wave only after both implementations are coherent. RFC-0001's `evaluation-baseline@2` contract already requires `finding@2`, while RFC-0002 owns the matrix revision inside that fingerprint generation; stamping a transitional pre-matrix evaluator would certify a generation the accepted contracts do not define. Steps below remain the implementation order; the verifier/review/evidence/stamp ceremony is joint unless a step explicitly says otherwise.
+
 ## 1. Objectives
 
 - [ ] Objective 1 — replace every public unit-bearing schema with strict `language-tools/*@2` semantic-unit shapes while keeping unit-free `health@1` and `error@1` envelopes unchanged — AC-1, AC-5, AC-7, AC-8, AC-9, AC-11.
@@ -262,13 +264,13 @@ Rule/documentation edits are one late pass immediately before evidence emission:
 
 ---
 
-### Step 6. Independent verifier authorship of RFC-0001 acceptance probes
+### Step 6. Independent verifier authorship of RFC-0001 acceptance probes (joint verification phase)
 
 **Goal:** every `expectationSource: independent` test probe is genuinely re-authored and provenanced by a clean-context verifier.
 
 **Agent actions:**
 
-- Confirm the exact probe paths and that they have no post-acceptance implementer touches: `packages/language-tools/test/schemas.test.ts`, `packages/worker/test/segment-analysis.test.ts`, `packages/worker/test/evaluation-engine.test.ts`.
+- Execute this step in the joint verification phase after RFC-0002's matrix-aware fingerprint/cache surface exists; an earlier partial verifier pass is allowed only when needed for compile topology, but it must not be treated as final evidence. Confirm the exact probe paths and that they have no post-acceptance implementer touches: `packages/language-tools/test/schemas.test.ts`, `packages/worker/test/segment-analysis.test.ts`, `packages/worker/test/evaluation-engine.test.ts`.
 - Dispatch a fresh platform-native subagent in artifact-only clean context. Provide only the RFC, relevant source files/contracts, and the requirement to derive tests from the RFC; do not provide implementer narrative, preferred assertions, or a patch.
 - The verifier writes/rewrites the three suites in its own structure and voices the invariant-binding comments required by the anchors. Coverage must include at minimum: strict `@2` acceptance, duplicate/missing identities, effective language, profiles, exclusion accounting consistency/plaintext absence, retired `@1` rejection, locator exclusion from cache/fingerprint/policy matching, evidence `unitId`/`unitRegistryRevision`, and exact-empty bundle/baseline acceptance.
 - The verifier writes `docs/reviews/acceptance/rfc-0001-verifier-2026-12-29.md` describing the artifact set reviewed, authorship, divergences, commands run, verdict, and any limitations.
@@ -296,9 +298,9 @@ Rule/documentation edits are one late pass immediately before evidence emission:
 
 ---
 
-### Step 7. Heavy checks, review/fix loop, acceptance evidence, and stamp preparation
+### Step 7. Joint heavy checks, review/fix loop, acceptance evidence, and stamp preparation
 
-**Goal:** prove the implementation, not merely its types.
+**Goal:** prove the coupled implementation, not merely its types. This step executes after RFC-0002 implementation, even though it is numbered inside the RFC-0001 plan for dependency order.
 
 **Agent actions:**
 
@@ -327,27 +329,23 @@ Rule/documentation edits are one late pass immediately before evidence emission:
 
 ---
 
-### Final Step. Stamp RFC-0001 and hand off to the dependent matrix wave
+### Final Step. Hand the coherent foundation to the dependent matrix implementation
 
-**Goal:** close RFC-0001 in dependency order without pretending the two-RFC batch is ready to integrate.
+**Goal:** finish RFC-0001's implementation-order scope without stamping a transitional evaluator generation.
 
 **Agent actions:**
 
-- Ensure `docs/correctness.yaml` entries and verifier evidence are committed before stamping so RFC-IMP-16 passes.
-- Identify the implementation commit as the first `implement:` commit for RFC-0001, not the latest fix or documentation commit.
-- Run `rfc.implement.stamp --id RFC-0001 --implementation-commit <sha> --check-criteria` using the root-owned pinned Forge runtime. Trust only output saying the RFC was/would be stamped; a flag-error JSON with empty violations is not evidence.
-- Commit the stamped RFC file, regenerated verification envelope, and metrics together in one stamp commit. Do not manually edit status or checkboxes.
-- Do not remove the RFC-0001 correctness-manifest entries yet and do not run the final integration freshness bridge here. RFC-0002 will add its own entries, the joint oracle review will cover the temporary contour, and the sanctioned deferral/removal plus final bridge happen only after RFC-0002 is stamped.
-- Verify RFC-0001 status is `implemented` and pointwise validation is clean, then proceed directly to RFC-0002 implementation. Do not integrate RFC-0001 alone.
+- Confirm every RFC-0001 implementation-order item that does not depend on RFC-0002 is complete: strict `@2` input/bundle schemas, exclusion helpers, unit identity through interactive/asynchronous lanes, unit evidence provenance, measurement/tooling migration, and positional-tool retirement.
+- Keep the working tree committed and proceed directly to RFC-0002 matrix implementation. Do not run the implement stamp here.
+- Defer verifier finalization, joint heavy gates, implementation review, oracle review, evidence annotation, stamps, manifest deferral, freshness bridge, and integration to the joint closure sequence in the RFC-0002 plan.
 
 **Validation:**
 
-- `git status` clean;
-- RFC-0001 frontmatter shows `status: implemented` with `implementedAt`;
-- pointwise `rfc.validate --id RFC-0001` pass;
-- no queue bookkeeping commits occur after the RFC-0001 stamp except those deliberately sequenced before the eventual final wave bridge.
+- `git status` clean or contains only the next atomic implementation edit being prepared;
+- no implementer touch exists in any probe-owned test path;
+- the RFC-0002 plan is the next executable artifact.
 
-**Completion criterion:** RFC-0001 is stamped implemented on a coherent semantic-unit foundation, and the batch is ready for dependent RFC-0002 implementation without integration-time ceremony being confused as complete.
+**Completion criterion:** the semantic-unit foundation is coherent enough for matrix semantics to be layered without reopening the input contract, and no premature transitional stamp exists.
 
 **Human review:** no.
 
