@@ -332,8 +332,7 @@ export const editorialPolicySchema = z.strictObject({
         reason: z.string().min(1).max(1024),
         scope: editorialPolicyScopeSchema.optional(),
       }),
-    )
-    .default([]),
+    ),
   disabledRules: z
     .array(
       z.strictObject({
@@ -342,7 +341,6 @@ export const editorialPolicySchema = z.strictObject({
         scope: editorialPolicyScopeSchema.optional(),
       }),
     )
-    .default([])
     .refine(
       (entries) =>
         entries.every((entry) => !entry.scope?.ruleId || entry.scope.ruleId === entry.ruleId),
@@ -377,8 +375,7 @@ export const editorialPolicySchema = z.strictObject({
             }
           }
         }),
-    )
-    .default([]),
+    ),
 });
 
 export const evaluationBaselineEntrySchema = z.strictObject({
@@ -386,10 +383,24 @@ export const evaluationBaselineEntrySchema = z.strictObject({
   note: z.string().min(1).max(1024).optional(),
 });
 
-export const evaluationBaselineSchema = z.strictObject({
-  schema: z.literal("language-tools/evaluation-baseline@2"),
-  entries: z.array(evaluationBaselineEntrySchema).default([]),
-});
+export const evaluationBaselineSchema = z
+  .strictObject({
+    schema: z.literal("language-tools/evaluation-baseline@2"),
+    entries: z.array(evaluationBaselineEntrySchema),
+  })
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.entries.forEach((entry, index) => {
+      if (seen.has(entry.fingerprint)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entries", index, "fingerprint"],
+          message: "baseline fingerprints must be unique in a @2 baseline",
+        });
+      }
+      seen.add(entry.fingerprint);
+    });
+  });
 
 export const inputBundleSchema = z
   .strictObject({
@@ -408,17 +419,6 @@ export const inputBundleSchema = z
     }),
   })
   .superRefine((value, ctx) => {
-    const seen = new Set<string>();
-    value.baseline.entries.forEach((entry, index) => {
-      if (seen.has(entry.fingerprint)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["baseline", "entries", index, "fingerprint"],
-          message: "baseline fingerprints must be unique in a @2 baseline",
-        });
-      }
-      seen.add(entry.fingerprint);
-    });
     const seenDocumentIds = new Set<string>();
     value.corpus.documents.forEach((document, documentIndex) => {
       if (seenDocumentIds.has(document.documentId)) {
@@ -430,6 +430,20 @@ export const inputBundleSchema = z
       }
       seenDocumentIds.add(document.documentId);
     });
+    const aggregateClasses = new Set<string>();
+    value.corpus.documents.forEach((document) => {
+      document.excludedUnits?.classes.forEach((entry) => {
+        aggregateClasses.add(entry.exclusionClass);
+      });
+    });
+    if (aggregateClasses.size > 64) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["corpus"],
+        message:
+          "aggregate distinct exclusion classes across one input bundle must not exceed 64, the evidence accounting bound",
+      });
+    }
   });
 
 export const evaluationClientMetadataSchema = z.strictObject({
@@ -639,7 +653,7 @@ export const evaluationEvidenceSchema = z.object({
   provenance: z.object({
     backend: z.literal("languagetool"),
     capabilityRevision: z.string(),
-    capabilityCompositionDigest: sha256DigestSchema.optional(),
+    capabilityCompositionDigest: sha256DigestSchema,
     analysisProfileMatrix: z.strictObject({
       revision: z.string().min(1).max(128),
     }),

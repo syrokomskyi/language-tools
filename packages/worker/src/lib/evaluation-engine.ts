@@ -628,13 +628,20 @@ function isSuppressedByEditorialPolicy(options: {
     lang: options.lang,
     ruleId: options.finding.rule.id,
   };
+  // Exact-term matching compares the untruncated backend match reconstructed
+  // from the unit text and its UTF-16 span; the public matchedText display
+  // prefix is never a policy input.
+  const exactMatchedText = options.unit.text.slice(
+    options.finding.offset,
+    options.finding.offset + options.finding.length,
+  );
   return (
     options.policy.disabledRules.some(
       (entry) => entry.ruleId === options.finding.rule.id && scopeMatches(entry.scope, scopeInput),
     ) ||
     options.policy.allowTerms.some(
       (entry) =>
-        entry.term === options.finding.matchedText && scopeMatches(entry.scope, scopeInput),
+        entry.term === exactMatchedText && scopeMatches(entry.scope, scopeInput),
     )
   );
 }

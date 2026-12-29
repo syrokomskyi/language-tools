@@ -256,6 +256,10 @@ export async function prepareEncryptedEvaluationInput(options: {
     })),
     chunks: encryptedChunks.map((chunk) => chunk.descriptor),
   };
+  // Fail preparation atomically: a control object that does not satisfy its
+  // own schema must surface here, before encryption and before the sealed
+  // source input can be consumed, never inside a later chunk or aggregate step.
+  evaluationInputControlSchema.parse(control);
   const controlPayload = await encryptPayloadWithDek({
     plaintext: canonicalJson(control),
     dekBytes,

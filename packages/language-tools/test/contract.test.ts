@@ -6,6 +6,7 @@ import {
   checkRequestSchema,
   computeExcludedUnitsAccounting,
   editorialPolicySchema,
+  evaluationBaselineSchema,
   evaluationEvidenceSchema,
   inputBundleCounts,
   inputBundleSchema,
@@ -66,6 +67,9 @@ async function validBundle() {
     },
     policy: {
       schema: "language-tools/editorial-policy@2",
+      allowTerms: [],
+      disabledRules: [],
+      coverage: [],
     },
     baseline: {
       schema: "language-tools/evaluation-baseline@2",
@@ -141,6 +145,55 @@ describe("@2 evaluation bundles and exclusion accounting", () => {
     expect(inputBundleSchema.safeParse(duplicateBaseline).success).toBe(false);
   });
 
+  it("rejects omission of required policy and baseline arrays", async () => {
+    const bundle = await validBundle();
+    const stripped = JSON.parse(JSON.stringify(bundle)) as Record<string, unknown>;
+    const policy = stripped["policy"] as Record<string, unknown>;
+    const baseline = stripped["baseline"] as Record<string, unknown>;
+    for (const key of ["allowTerms", "disabledRules", "coverage"]) {
+      const mutated = JSON.parse(JSON.stringify(stripped)) as Record<string, unknown>;
+      delete (mutated["policy"] as Record<string, unknown>)[key];
+      expect(inputBundleSchema.safeParse(mutated).success).toBe(false);
+    }
+    delete baseline["entries"];
+    expect(inputBundleSchema.safeParse(stripped).success).toBe(false);
+    expect(inputBundleSchema.safeParse(bundle).success).toBe(true);
+  });
+
+  it("rejects duplicate baseline fingerprints in the component schema directly", () => {
+    const fingerprint = `ltf2_${"a".repeat(32)}`;
+    expect(
+      evaluationBaselineSchema.safeParse({
+        schema: "language-tools/evaluation-baseline@2",
+        entries: [{ fingerprint }, { fingerprint }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects bundles whose aggregate distinct exclusion classes exceed the evidence accounting bound", async () => {
+    const bundle = await validBundle();
+    const document = bundle.corpus.documents[0]!;
+    document.excludedUnits = {
+      count: 64,
+      digest: `sha256:${"c".repeat(64)}`,
+      classes: Array.from({ length: 64 }, (_, index) => ({
+        exclusionClass: `class-${index}`,
+        count: 1,
+        digest: `sha256:${"c".repeat(64)}`,
+      })),
+    };
+    expect(inputBundleSchema.safeParse(bundle).success).toBe(true);
+    const second = JSON.parse(JSON.stringify(document)) as typeof document;
+    second.documentId = "archive";
+    second.excludedUnits = {
+      count: 1,
+      digest: `sha256:${"d".repeat(64)}`,
+      classes: [{ exclusionClass: "class-64", count: 1, digest: `sha256:${"d".repeat(64)}` }],
+    };
+    bundle.corpus.documents.push(second);
+    expect(inputBundleSchema.safeParse(bundle).success).toBe(false);
+  });
+
   it("derives counts, digests, and aggregate exclusion accounting deterministically", async () => {
     const parsed = inputBundleSchema.parse(await validBundle());
     expect(inputBundleCounts(parsed)).toEqual({
@@ -163,6 +216,8 @@ describe("@2 editorial policy", () => {
   it("accepts exact conjunctive semantic scopes", () => {
     const parsed = editorialPolicySchema.parse({
       schema: "language-tools/editorial-policy@2",
+      allowTerms: [],
+      coverage: [],
       disabledRules: [
         {
           ruleId: "UPPERCASE_SENTENCE_START",
@@ -184,11 +239,15 @@ describe("@2 editorial policy", () => {
   it("rejects wildcard or regex rule syntax and retired positional scope fields", () => {
     const base = {
       schema: "language-tools/editorial-policy@2",
+      allowTerms: [],
+      coverage: [],
       disabledRules: [{ ruleId: "RULE_.*", reason: "wildcard", scope: { lang: "de" } }],
     };
     expect(editorialPolicySchema.safeParse(base).success).toBe(false);
     const positional = {
       schema: "language-tools/editorial-policy@2",
+      allowTerms: [],
+      coverage: [],
       disabledRules: [
         {
           ruleId: "UPPERCASE_SENTENCE_START",

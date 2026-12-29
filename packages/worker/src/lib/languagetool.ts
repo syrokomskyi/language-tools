@@ -36,7 +36,7 @@ const languageToolCheckResponseSchema = z.object({
   software: z.object({
     version: z.string(),
   }),
-  matches: z.array(languageToolMatchSchema).default([]),
+  matches: z.array(languageToolMatchSchema),
 });
 
 export type CanonicalFinding = Omit<Finding, "fingerprint"> & {

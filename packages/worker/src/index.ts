@@ -6,6 +6,7 @@ import {
   SYNC_CHECK_LIMITS,
   computeCapabilityCompositionDigest,
   evaluationResultResponseSchema,
+  validateAnalysisProfileMatrix,
   type EvaluationCreateRequest,
   type EvaluationInputArtifactCreateRequest,
 } from "@warpgogol/language-tools";
@@ -56,6 +57,12 @@ import {
 
 export { LanguageToolBackend } from "./durable-object.js";
 export { EvaluationWorkflow } from "./workflow.js";
+
+// Matrix inventory-digest validation is the worker startup gate: a deployed
+// isolate whose audited inventory diverges from the matrix backendAudit digest
+// rejects module evaluation here, before capabilities or analysis can be
+// served, rather than surfacing as a first-request runtime failure.
+await validateAnalysisProfileMatrix();
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
