@@ -242,6 +242,8 @@ This RFC does not add a user-facing kernel command. Implementation is validated 
 
 ### TypeScript contracts
 
+`language-tools/evaluation-baseline@2` is a draft contract literal derived by enhancement inference from service-owned fingerprint semantics; it is subject to explicit acceptance review and does not introduce an additional operator-decided policy axis.
+
 The minimum shape is:
 
 ```ts
